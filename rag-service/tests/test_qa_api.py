@@ -10,7 +10,7 @@ from pymongo.database import Database
 from pymongo.errors import ServerSelectionTimeoutError
 
 from app.answer import OUT_OF_SCOPE
-from app.llm import NOT_CONFIGURED, LLMNotConfiguredError, MockLLMProvider
+from app.llm import NOT_INSTALLED, LLMNotConfiguredError, MockLLMProvider
 from app.main import DB_DOWN, LOW_MEMORY, Services, create_app
 from config import Settings
 from ingestion.memory import GB, MemoryGuard
@@ -56,8 +56,7 @@ class TestEndpoints:
         assert body["modelLoaded"] is False and loader.loads == 0  # starting + health load nothing
         assert body["dbReachable"] is True and body["status"] == "ok"
         assert body["expectedDimension"] == 384 and body["indexDimension"] is None  # local MongoDB: no Atlas index
-        assert body["llmProvider"] == "groq" and body["llmConfigured"] is True
-        assert "gsk_test_secret_123" not in str(body)
+        assert body["llmProvider"] == "ollama" and body["llmModel"] == "medprep-tutor"
 
     def test_model_loads_on_the_first_request_and_stays_loaded(self, make_settings: Callable[..., Settings],
                                                                test_db: Database) -> None:
@@ -98,12 +97,10 @@ class TestEndpoints:
         assert body == {"status": "out_of_scope", "answer": OUT_OF_SCOPE, "citations": []}
         assert llm.calls == []
 
-    def test_answer_without_groq_key_is_a_clear_error(self, make_settings: Callable[..., Settings],
-                                                      test_db: Database) -> None:
-        client, *_ = build(make_settings, test_db, [hit(0.88)], llm=LLMNotConfiguredError(NOT_CONFIGURED), groq_api_key="")
+    def test_answer_with_the_model_not_installed_is_a_clear_error(self, make_settings: Callable[..., Settings]) -> None:
+        client, *_ = build(make_settings, None, [hit(0.88)], llm=LLMNotConfiguredError(NOT_INSTALLED))
         body = client.post("/answer", json={"question": "How do enzymes work?"}).json()
-        assert body["status"] == "error" and "GROQ_API_KEY is empty" in body["answer"]
-        assert client.get("/health").json()["llmConfigured"] is False
+        assert body == {"status": "error", "code": "LLM_NOT_CONFIGURED", "answer": NOT_INSTALLED, "citations": []}
 
     @pytest.mark.parametrize("payload", [
         {"question": "   "},

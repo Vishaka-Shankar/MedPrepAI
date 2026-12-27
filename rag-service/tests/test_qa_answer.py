@@ -6,7 +6,7 @@ from bson import ObjectId
 
 from app.answer import (CONTEXT_CHARS, MAX_CONTEXT_CHUNKS, NO_ANSWER, OUT_OF_SCOPE, SYSTEM_PROMPT, answer_question,
                         clean_citations, trim)
-from app.llm import NOT_CONFIGURED, TIMED_OUT, LLMError, LLMNotConfiguredError, MockLLMProvider
+from app.llm import NOT_INSTALLED, TIMED_OUT, LLMError, LLMNotConfiguredError, MockLLMProvider
 from app.relevance import Retrieval, apply_relevance
 from retrieval import SearchHit
 from tests.qa_helpers import hit
@@ -59,7 +59,7 @@ def test_not_relevant_never_calls_the_llm_even_if_chunks_came_back() -> None:
 
 def test_out_of_scope_does_not_even_need_a_configured_llm() -> None:
     def no_key() -> MockLLMProvider:
-        raise LLMNotConfiguredError(NOT_CONFIGURED)
+        raise LLMNotConfiguredError(NOT_INSTALLED)
 
     assert answer_question("cricket?", FakeRetrieve([hit(0.7)]), no_key)["status"] == "out_of_scope"
 
@@ -105,12 +105,10 @@ def test_llm_timeout_gives_status_error_with_a_friendly_message() -> None:
     assert result == {"status": "error", "code": "LLM_UNAVAILABLE", "answer": TIMED_OUT, "citations": []}
 
 
-def test_empty_groq_key_gives_a_clear_error() -> None:
-    def no_key() -> MockLLMProvider:
-        raise LLMNotConfiguredError(NOT_CONFIGURED)
-
-    result = answer_question("How do enzymes work?", FakeRetrieve([hit(0.88)]), no_key)
-    assert result["status"] == "error" and "GROQ_API_KEY is empty" in result["answer"]
+def test_missing_model_gives_a_clear_error() -> None:
+    llm = MockLLMProvider(error=LLMNotConfiguredError(NOT_INSTALLED))
+    result = answer_question("How do enzymes work?", FakeRetrieve([hit(0.88)]), lambda: llm)
+    assert result["status"] == "error" and result["answer"] == NOT_INSTALLED
     assert result["code"] == "LLM_NOT_CONFIGURED"
 
 

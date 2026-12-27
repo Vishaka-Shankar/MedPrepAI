@@ -100,7 +100,7 @@ def answer_question(question: str, retrieve: Callable[..., Retrieval], get_llm: 
         return out_of_scope()
 
     try:
-        llm = get_llm()  # GROQ_API_KEY missing -> LLMNotConfiguredError, with a clear message
+        llm = get_llm()
         raw = llm.complete(SYSTEM_PROMPT, build_prompt(question, context))
     except LLMNotConfiguredError as exc:
         return error(str(exc), LLM_NOT_CONFIGURED)

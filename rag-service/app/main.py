@@ -93,7 +93,7 @@ class Services:
         return self._embedder
 
     def llm(self) -> LLMProvider:
-        # Not cached when it fails, so adding GROQ_API_KEY + restarting is all it takes
+        # Created on first use; Ollama itself is only contacted when a question is answered
         if self._llm is None:
             self._llm = self._make_llm(self.qa)
         return self._llm
@@ -150,7 +150,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             "indexDimension": index_dim,
             "dbReachable": db_ok,
             "llmProvider": services.qa.llm_provider,
-            "llmConfigured": services.qa.llm_configured,
+            "llmModel": services.qa.ollama_model,
         }
 
     @app.post("/retrieve")

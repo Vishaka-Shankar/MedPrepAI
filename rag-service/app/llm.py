@@ -1,9 +1,9 @@
-"""LLM providers, chosen by LLM_PROVIDER: Groq (hosted, default) or Ollama (local).
+"""The language model: Ollama, running on this computer (no hosted AI service).
 
-Both are called over HTTP with httpx: a 20 s timeout and one retry on a timeout, a network error,
-HTTP 429 or a 5xx. Errors become LLMError with a sentence a student can read; the API key is
-never logged or put in a message. MockLLMProvider is for tests only: it can't be chosen in .env,
-so a missing GROQ_API_KEY gives a clear error, never a silent fake answer.
+The model is MedPrep AI's own fine-tuned tutor (OLLAMA_MODEL=medprep-tutor, made by finetune/; see
+finetune/README.md), or a stock model such as llama3.2:3b before fine-tuning. It is called over
+HTTP with httpx. Errors become LLMError with a sentence a student can read. MockLLMProvider is for
+tests only: it can't be chosen in .env.
 """
 
 from __future__ import annotations
@@ -18,19 +18,19 @@ from app.settings import QASettings
 
 log = logging.getLogger(__name__)
 
-GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 TEMPERATURE = 0.2  # low: stick to the context instead of being creative
 MAX_ANSWER_TOKENS = 500
+CONTEXT_TOKENS = 4096  # Ollama's window: system rules + 4 passages + the answer fit with room to spare
+KEEP_LOADED = "30m"  # keep the model in memory between questions, so only the first one waits for loading
 
-NOT_CONFIGURED = ("The AI tutor is not set up yet: GROQ_API_KEY is empty in the .env file. "
-                  "Please ask the administrator to add it.")
+NOT_INSTALLED = ("The AI tutor's model is not installed on this computer yet. "
+                 "Please ask the administrator to set it up.")
 TIMED_OUT = "The AI tutor took too long to answer. Please try again in a moment."
 UNAVAILABLE = "The AI tutor is not available right now. Please try again in a moment."
-REJECTED_KEY = "The AI tutor could not sign in to its provider (the API key was rejected). Please tell the administrator."
 BAD_REPLY = "The AI tutor sent an answer we could not read. Please try again."
 
 
-# Qwen3 models (GROQ_MODEL=qwen/qwen3.8-27b since 2026-10-29) may write their reasoning first
+# Some Ollama models (qwen3, deepseek-r1) write their reasoning first, inside <think>...</think>
 THINKING = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
@@ -53,34 +53,33 @@ class LLMProvider(Protocol):
     def complete(self, system: str, user: str) -> str: ...
 
 
-def _post_with_retry(client: httpx.Client, url: str, body: dict[str, Any], service: str, retries: int) -> dict[str, Any]:
-    """POST once, and again (up to `retries` times) only for errors that may pass: a timeout,
-    no connection, 429 (rate limit) or 5xx. A rejected key or a bad request is not retried."""
+def _post(client: httpx.Client, url: str, body: dict[str, Any], model: str, retries: int) -> dict[str, Any]:
+    """POST, and again (up to `retries` times) only for errors that may pass: a timeout, no
+    connection or a 5xx. A missing model is not retried. Ollama runs locally, so the default is
+    no retry: a second try after a timeout would only make the student wait twice as long."""
     problem = UNAVAILABLE
     for attempt in range(1, retries + 2):
         try:
             response = client.post(url, json=body)
         except httpx.TimeoutException:
             problem = TIMED_OUT
-            log.warning("%s timed out (attempt %d of %d)", service, attempt, retries + 1)
+            log.warning("Ollama timed out (attempt %d of %d)", attempt, retries + 1)
             continue
         except httpx.TransportError as exc:
             problem = UNAVAILABLE
-            log.warning("%s unreachable: %s (attempt %d of %d)", service, type(exc).__name__, attempt, retries + 1)
+            log.warning("Ollama unreachable: %s (attempt %d of %d). Is Ollama running? Start the Ollama app "
+                        "or run `ollama serve`.", type(exc).__name__, attempt, retries + 1)
             continue
-        if response.status_code == 429 or response.status_code >= 500:
+        if response.status_code >= 500:
             problem = UNAVAILABLE
-            log.warning("%s answered HTTP %d (attempt %d of %d)", service, response.status_code, attempt, retries + 1)
+            log.warning("Ollama answered HTTP %d (attempt %d of %d)", response.status_code, attempt, retries + 1)
             continue
-        if response.status_code in (401, 403):
-            log.error("%s rejected the API key (HTTP %d)", service, response.status_code)
-            raise LLMError(REJECTED_KEY)
         if response.status_code == 404:
-            # Seen 2026-10-29: Groq retired llama-3.1-8b-instant; the student still gets the friendly sentence
-            log.error("%s answered HTTP 404: the model does not exist (check GROQ_MODEL / OLLAMA_MODEL)", service)
-            raise LLMError(UNAVAILABLE)
+            log.error("Ollama has no model %r. Create it with `ollama create medprep-tutor -f finetune/Modelfile` "
+                      "(rag-service/finetune/README.md) or set OLLAMA_MODEL to a model you have pulled.", model)
+            raise LLMNotConfiguredError(NOT_INSTALLED)
         if response.status_code != 200:
-            log.error("%s answered HTTP %d", service, response.status_code)
+            log.error("Ollama answered HTTP %d", response.status_code)
             raise LLMError(UNAVAILABLE)
         try:
             data = response.json()
@@ -92,43 +91,22 @@ def _post_with_retry(client: httpx.Client, url: str, body: dict[str, Any], servi
     raise LLMError(problem)
 
 
-class GroqProvider:
-    name = "groq"
-
-    def __init__(self, api_key: str, model: str, timeout: float = 20.0, retries: int = 1,
-                 transport: Optional[httpx.BaseTransport] = None) -> None:
-        if not api_key.strip():
-            raise LLMNotConfiguredError(NOT_CONFIGURED)
-        self.model = model
-        self.retries = retries
-        # transport: tests pass httpx.MockTransport, so no request ever leaves the machine
-        self._client = httpx.Client(timeout=timeout, transport=transport,
-                                    headers={"Authorization": f"Bearer {api_key.strip()}"})
-
-    def complete(self, system: str, user: str) -> str:
-        body = {"model": self.model, "temperature": TEMPERATURE, "max_tokens": MAX_ANSWER_TOKENS,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-        data = _post_with_retry(self._client, GROQ_URL, body, "Groq", self.retries)
-        try:
-            return strip_reasoning(str(data["choices"][0]["message"]["content"]))
-        except (KeyError, IndexError, TypeError):
-            raise LLMError(BAD_REPLY) from None
-
-
 class OllamaProvider:
     name = "ollama"
 
-    def __init__(self, base_url: str, model: str, timeout: float = 20.0, retries: int = 1,
+    def __init__(self, base_url: str, model: str, timeout: float = 45.0, retries: int = 0,
                  transport: Optional[httpx.BaseTransport] = None) -> None:
         self.url = f"{base_url.rstrip('/')}/api/chat"
         self.model = model
         self.retries = retries
+        # transport: tests pass httpx.MockTransport, so no request ever leaves the machine
         self._client = httpx.Client(timeout=timeout, transport=transport)
 
     def complete(self, system: str, user: str) -> str:
-        body = {"model": self.model, "stream": False, "options": {"temperature": TEMPERATURE},
+        body = {"model": self.model, "stream": False, "keep_alive": KEEP_LOADED,
+                "options": {"temperature": TEMPERATURE, "num_predict": MAX_ANSWER_TOKENS, "num_ctx": CONTEXT_TOKENS},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-        data = _post_with_retry(self._client, self.url, body, "Ollama", self.retries)
+        data = _post(self._client, self.url, body, self.model, self.retries)
         try:
             return strip_reasoning(str(data["message"]["content"]))
         except (KeyError, TypeError):
@@ -155,7 +133,4 @@ class MockLLMProvider:
 
 
 def make_provider(qa: QASettings) -> LLMProvider:
-    """Only the selected provider is created (Ollama is never touched when Groq is chosen)."""
-    if qa.llm_provider == "groq":
-        return GroqProvider(qa.groq_api_key, qa.groq_model, timeout=qa.llm_timeout_seconds)
     return OllamaProvider(qa.ollama_base_url, qa.ollama_model, timeout=qa.llm_timeout_seconds)

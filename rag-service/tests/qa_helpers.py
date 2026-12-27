@@ -22,9 +22,8 @@ def hit(score: float, text: str = ENZYME_TEXT, source: str = "STBB_Biology_XI.pd
 
 def qa_settings(**overrides: Any) -> QASettings:
     values: dict[str, Any] = dict(
-        similarity_threshold=0.80, retrieval_margin=0.05, llm_provider="groq", groq_api_key="gsk_test_secret_123",
-        groq_model="llama-3.1-8b-instant", ollama_base_url="http://localhost:11434", ollama_model="llama3.1",
-        backend_origin="http://localhost:3000",
+        similarity_threshold=0.80, retrieval_margin=0.05, ollama_base_url="http://localhost:11434",
+        ollama_model="medprep-tutor", backend_origin="http://localhost:3000",
     )
     values.update(overrides)
     return QASettings(**values)

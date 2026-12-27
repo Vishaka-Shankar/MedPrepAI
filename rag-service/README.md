@@ -226,6 +226,8 @@ Each model has its own field and index, so the old and new vectors never mix:
 | `EMBED_BATCH`, `EMBED_THREADS` | `8`, `2` | Chunks per batch and CPU threads (lower them if RAM is tight). The old name `EMBED_BATCH_SIZE` is still read |
 | `EMBED_MAX_LENGTH` | model maximum (512 / 1024) | Tokens the model reads per chunk; it can't be more than the model maximum |
 | `CHUNK_SIZE`, `CHUNK_OVERLAP` | `500`, `75` | Chunk size and overlap in tokens |
+| `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | `http://localhost:11434`, `medprep-tutor` | Where Ollama runs and which model answers (section 10). `llama3.2:3b` before fine-tuning |
+| `LLM_TIMEOUT_SECONDS` | `45` | Seconds to wait for one answer (5-50, below the backend's 55 s) |
 
 ## 7. Tests
 
@@ -306,9 +308,9 @@ FastAPI on top of what ingestion built. It reuses:
 
 | File | Role |
 |---|---|
-| `app/settings.py` | `SIMILARITY_THRESHOLD` (0.80), `RETRIEVAL_MARGIN` (0.05), `LLM_PROVIDER`, `GROQ_*`, `OLLAMA_*`, `BACKEND_ORIGIN` |
+| `app/settings.py` | `SIMILARITY_THRESHOLD` (0.80), `RETRIEVAL_MARGIN` (0.05), `OLLAMA_*`, `LLM_TIMEOUT_SECONDS`, `BACKEND_ORIGIN` |
 | `app/relevance.py` | The relevance rules below |
-| `app/llm.py` | The LLM providers below |
+| `app/llm.py` | The language model (Ollama, below) |
 | `app/answer.py` | Retrieve, out-of-scope stop, numbered context, LLM, citation check |
 | `app/main.py` | FastAPI: `/health`, `/retrieve`, `/answer`; lazy model loading |
 | `app/search.py` | Command-line search |
@@ -318,11 +320,13 @@ FastAPI on top of what ingestion built. It reuses:
 2. The question counts as relevant only if the best score is at least the threshold.
 3. Keep only chunks scoring at least `max(threshold, best − margin)`, in ranked order.
 
-**LLM providers** (`app/llm.py`), chosen by `LLM_PROVIDER`:
-- **Groq** (default, `GROQ_API_KEY` + `GROQ_MODEL`) or **Ollama** (local, created only when selected).
-- 20 s timeout and **one** retry on a timeout, a network error, HTTP 429 or a 5xx. A rejected key is not retried.
-- The API key is never logged or shown.
-- `MockLLMProvider` exists for tests only and can't be chosen in `.env`. An empty `GROQ_API_KEY` gives a clear error, never a fake answer.
+**The language model** (`app/llm.py`): **Ollama only**, running on the same computer. Groq (a hosted API) was removed on 2026-12-02, on the supervisor's instruction to use our own model rather than an already-trained hosted one.
+- `OLLAMA_MODEL=medprep-tutor` is **our fine-tuned model** (section 12). Before it exists, `llama3.2:3b` works the same way.
+- Each answer: temperature 0.2, at most 500 tokens, a 4,096-token window, and `keep_alive` 30 minutes, so only the first question waits for the model to load.
+- 45 s timeout (`LLM_TIMEOUT_SECONDS`) and **no retry**: a second try on a local model only doubles the wait.
+- Ollama not running gives "The AI tutor is not available right now" (the log says to start Ollama). A model that is not installed gives `LLM_NOT_CONFIGURED` with "The AI tutor's model is not installed on this computer yet" (the log gives the `ollama create` command).
+- An old `.env` with `LLM_PROVIDER=groq`, `GROQ_API_KEY` or `GROQ_MODEL` still starts: those lines are ignored with a warning.
+- `MockLLMProvider` exists for tests only and can't be chosen in `.env`.
 
 The 0.80 threshold comes from the retrieval check: the best in-syllabus hits scored 0.853–0.902, and "Who won the cricket world cup?" scored 0.763.
 
@@ -340,7 +344,7 @@ cd D:\MedPrep-AI\rag-service
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/health` | | `{status, modelLoaded, embeddingModel, expectedDimension, indexDimension, dbReachable, llmProvider, llmConfigured}`. Loads nothing |
+| GET | `/health` | | `{status, modelLoaded, embeddingModel, expectedDimension, indexDimension, dbReachable, llmProvider: "ollama", llmModel}`. Loads nothing |
 | POST | `/retrieve` | `{question, subjectId?, topicId?, k? (1-10, default 5)}` | `{relevant, bestScore, chunks: [{chunkId, source, sourceType, page, score, text}]}` |
 | POST | `/answer` | `{question, subjectId?, topicId?}` | `{status, answer, citations: [{n, chunkId, source, page, snippet}]}` |
 
@@ -356,14 +360,14 @@ cd D:\MedPrep-AI\rag-service
    - `app/snippets.py` picks the sentence or short window that best supports the claim (the answer sentence with that `[n]`, weighted ×2) and the question, by shared content words. It needs no extra model.
    - It skips OCR noise (fewer than 60% real words) and heading-only fragments (under 6 words or mostly CAPITALS), and keeps the snippet to 200 characters or less, cut at a word.
    - Before this, the snippet was the chunk's first 200 characters, e.g. ". . ae Sai SS 7 __. Forms and Functions in Pian}…" for osmosis.
-6. **LLM failure:** a timeout, an outage or a missing key gives `{status: "error", code: "LLM_NOT_CONFIGURED" | "LLM_UNAVAILABLE", answer: "<friendly sentence>", citations: []}`.
+6. **LLM failure:** a timeout, Ollama not running, or the model not installed gives `{status: "error", code: "LLM_NOT_CONFIGURED" | "LLM_UNAVAILABLE", answer: "<friendly sentence>", citations: []}`.
 
-**Tests** (51 for the Q&A service, plus 1 for the topic filter in `test_retrieval.py`). They use the fake embedder, `MockLLMProvider`, `httpx.MockTransport` for Groq and Ollama, and the local mongod; never the real model or Atlas. They cover:
+**Tests** (for the Q&A service, plus 1 for the topic filter in `test_retrieval.py`). They use the fake embedder, `MockLLMProvider`, `httpx.MockTransport` for Ollama, and the local mongod; never a real model or Atlas. They cover:
 - a normal answer with citations
 - out of scope, with the LLM provably not called
 - the threshold, the margin and the junk safety net
 - the subject and topic filters
-- Groq retry and timeout, a rejected key, an empty `GROQ_API_KEY`
+- Ollama: the request it gets, timeout without retry, not running, model not installed, unreadable replies, old Groq settings ignored
 - invalid `[n]` stripped, textbook-only context of at most 4 trimmed chunks
 - `/health` without loading the model, the model loaded once, 503 below 1 GB of free RAM, CORS, 422 on bad input
 
@@ -408,3 +412,7 @@ The proposal names **BGE-M3** (1024 dimensions). The pipeline now uses **BAAI/bg
    - `scripts/reembed_chunks.py` does this job, but it refuses to write the `embedding` field on purpose, to protect the backup. Allowing it, when `EMBED_MODEL_NAME` is BGE-M3, is a small change; it only fills chunks that don't have the field yet.
    - Expect about 1,800 chunks × 1.5 s ≈ 45 minutes.
 4. `python setup_vector_index.py` checks the index and runs a test search.
+
+## 12. Our own model: fine-tuning `medprep-tutor`
+
+See **[`finetune/README.md`](finetune/README.md)** for the step-by-step guide. In short: the textbook chunks become about 1,000 MDCAT question-and-answer examples (written by Ollama on the Mac, kept only if the answer's words come from the chunk), in exactly the prompt format of `/answer`. Llama 3.2 3B is then fine-tuned with LoRA on a free Colab GPU, converted to GGUF and loaded into Ollama as `medprep-tutor`, and compared with the untrained model on test questions from passages it never saw.

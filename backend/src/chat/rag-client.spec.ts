@@ -25,7 +25,7 @@ describe('RagClient', () => {
   });
 
   it('passes on an error answer (e.g. AI key missing) for the service to handle', async () => {
-    const answer = { status: 'error', code: 'LLM_NOT_CONFIGURED', answer: 'GROQ_API_KEY is empty', citations: [] };
+    const answer = { status: 'error', code: 'LLM_NOT_CONFIGURED', answer: 'The AI tutor model is not installed', citations: [] };
     fetchMock.mockResolvedValue(json(200, answer));
     await expect(client().answer({ question: 'q' })).resolves.toEqual(answer);
   });

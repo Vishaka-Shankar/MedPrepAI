@@ -35,3 +35,8 @@ rag-service/models/
 rag-service/logs/
 rag-service/STOP
 rag-service/STOP_REEMBED
+
+# Fine-tuned model files (about 2 GB): keep them on Google Drive, not in git
+*.gguf
+medprep_lora*/
+medprep_lora*.zip

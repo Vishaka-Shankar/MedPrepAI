@@ -2,6 +2,8 @@
 
 from typing import Callable
 
+import logging
+
 import pytest
 from bson import ObjectId
 
@@ -53,29 +55,52 @@ def test_retriever_passes_subject_and_topic_filters(make_settings: Callable[...,
 
 
 class TestSettings:
-    def test_defaults(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        for name in ("SIMILARITY_THRESHOLD", "RETRIEVAL_MARGIN", "LLM_PROVIDER", "BACKEND_ORIGIN", "PORT"):
+    ENV = ("SIMILARITY_THRESHOLD", "RETRIEVAL_MARGIN", "LLM_PROVIDER", "GROQ_API_KEY", "GROQ_MODEL", "BACKEND_ORIGIN",
+           "PORT", "OLLAMA_BASE_URL", "OLLAMA_MODEL", "LLM_TIMEOUT_SECONDS")
+
+    def clean(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for name in self.ENV:
             monkeypatch.delenv(name, raising=False)
+
+    def test_defaults(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.clean(monkeypatch)
         qa = load_qa_settings()
-        assert (qa.similarity_threshold, qa.retrieval_margin, qa.llm_provider) == (0.80, 0.05, "groq")
-        assert qa.backend_origin == "http://localhost:3000" and qa.llm_timeout_seconds == 20.0
+        assert (qa.similarity_threshold, qa.retrieval_margin, qa.llm_provider) == (0.80, 0.05, "ollama")
+        assert (qa.ollama_base_url, qa.ollama_model) == ("http://localhost:11434", "medprep-tutor")
+        assert qa.backend_origin == "http://localhost:3000" and qa.llm_timeout_seconds == 45.0
         assert qa.model_min_free_gb == 1.0
 
     def test_values_from_env_are_checked(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.clean(monkeypatch)
         monkeypatch.setenv("SIMILARITY_THRESHOLD", "0.75")
         monkeypatch.setenv("RETRIEVAL_MARGIN", "0.03")
-        monkeypatch.setenv("LLM_PROVIDER", "Ollama")
+        monkeypatch.setenv("OLLAMA_MODEL", "llama3.2:3b")
+        monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434/")
+        monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "30")
         qa = load_qa_settings()
-        assert (qa.similarity_threshold, qa.retrieval_margin, qa.llm_provider) == (0.75, 0.03, "ollama")
+        assert (qa.similarity_threshold, qa.retrieval_margin) == (0.75, 0.03)
+        assert (qa.ollama_model, qa.ollama_base_url, qa.llm_timeout_seconds) == ("llama3.2:3b", "http://127.0.0.1:11434", 30.0)
         monkeypatch.setenv("SIMILARITY_THRESHOLD", "1.5")
         with pytest.raises(ConfigError, match="SIMILARITY_THRESHOLD must be between 0.0 and 1.0"):
             load_qa_settings()
         monkeypatch.setenv("SIMILARITY_THRESHOLD", "0.8")
-        monkeypatch.setenv("LLM_PROVIDER", "mock")  # the mock can never be chosen from .env
-        with pytest.raises(ConfigError, match="LLM_PROVIDER must be one of groq, ollama"):
+        monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "60")  # must stay under the backend's 55 s
+        with pytest.raises(ConfigError, match="LLM_TIMEOUT_SECONDS must be between 5.0 and 50.0"):
             load_qa_settings()
 
-    def test_the_key_is_never_printed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_old_groq_settings_are_ignored_with_a_warning(self, monkeypatch: pytest.MonkeyPatch,
+                                                         caplog: pytest.LogCaptureFixture) -> None:
+        self.clean(monkeypatch)
+        monkeypatch.setenv("LLM_PROVIDER", "groq")
         monkeypatch.setenv("GROQ_API_KEY", "gsk_very_secret")
-        qa = load_qa_settings()
-        assert qa.groq_api_key == "gsk_very_secret" and "gsk_very_secret" not in repr(qa)
+        with caplog.at_level(logging.WARNING):
+            qa = load_qa_settings()
+        assert qa.llm_provider == "ollama"
+        assert "LLM_PROVIDER, GROQ_API_KEY in .env are ignored" in caplog.text
+        assert "gsk_very_secret" not in caplog.text and "gsk_very_secret" not in repr(qa)
+        caplog.clear()
+        monkeypatch.delenv("GROQ_API_KEY")
+        monkeypatch.setenv("LLM_PROVIDER", "ollama")  # harmless: no warning
+        with caplog.at_level(logging.WARNING):
+            load_qa_settings()
+        assert caplog.text == ""

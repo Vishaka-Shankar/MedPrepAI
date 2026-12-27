@@ -164,7 +164,7 @@ describe('chat: /chat/ask and /chat/history against a real MongoDB (e2e)', () =>
 
     it('AI key missing: 503 AI_NOT_CONFIGURED with the rag-service sentence', async () => {
       const me = await student('Ayesha Khan', 'ayesha@example.com');
-      const sentence = 'The AI tutor is not set up yet: GROQ_API_KEY is empty in the .env file. Please ask the administrator to add it.';
+      const sentence = 'The AI tutor's model is not installed on this computer yet. Please ask the administrator to set it up.';
       rag.next = { status: 'error', code: 'LLM_NOT_CONFIGURED', answer: sentence, citations: [] };
       const res = await http().post('/chat/ask').set(auth(me.token)).send({ question: 'How do enzymes work?' });
       expect(res.status).toBe(503);

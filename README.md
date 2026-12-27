@@ -8,7 +8,7 @@ Final Year Project, SZABIST Karachi (Vishaka Shankar Golani, Sonia Soofi; superv
 |---|---|---|
 | `backend/` | NestJS, TypeScript, Mongoose | Auth + all ERD schemas ✅ |
 | `frontend/` | React, Vite, TypeScript | Login/Register + email code verification, protected layout ✅ |
-| `rag-service/` | Python 3.12, LlamaIndex, bge-small-en-v1.5 (BGE-M3 selectable), Tesseract, FastAPI, Groq/Ollama | Ingestion pipeline ✅, Q&A service ✅ (`/retrieve`, `/answer`) |
+| `rag-service/` | Python 3.12, LlamaIndex, bge-small-en-v1.5 (BGE-M3 selectable), Tesseract, FastAPI, Ollama (our fine-tuned `medprep-tutor`) | Ingestion pipeline ✅, Q&A service ✅ (`/retrieve`, `/answer`) |
 | Database | MongoDB Atlas + Atlas Vector Search | Schemas + indexes + vector index ✅ |
 
 ---
@@ -39,7 +39,7 @@ cp .env.example .env     # then fill in MONGODB_URI and JWT_SECRET
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | backend `npm run db:seed-admin` | The first admin account (see *Users, roles and password reset*) |
 | `VITE_API_URL` | frontend | Where the React app finds the API |
 | `MONGODB_URI`, `TESSERACT_CMD`, `OCR_*`, `DATA_RAW_DIR`, `EMBED_*`, `CHUNK_*` | rag-service | Ingestion pipeline settings (table in `rag-service/README.md`) |
-| `RAG_SERVICE_URL`, `LLM_PROVIDER`, `GROQ_*`, `OLLAMA_*`, `SIMILARITY_THRESHOLD`, `RETRIEVAL_MARGIN`, `BACKEND_ORIGIN` | rag-service | Q&A service (`rag-service/README.md` section 10) |
+| `RAG_SERVICE_URL`, `OLLAMA_*`, `LLM_TIMEOUT_SECONDS`, `SIMILARITY_THRESHOLD`, `RETRIEVAL_MARGIN`, `BACKEND_ORIGIN` | rag-service | Q&A service (`rag-service/README.md` section 10) |
 
 The backend checks these at startup (`backend/src/config/env.ts`) and refuses to start with a clear message if one is missing or invalid.
 
@@ -278,8 +278,8 @@ Other collections that belong to a user (quiz sessions, attempts, mastery) are e
   | Problem | 503 `code` | Message |
   |---|---|---|
   | rag-service not running or timed out | `RAG_UNAVAILABLE` | "The question-answering service is not running or cannot be reached…" |
-  | `GROQ_API_KEY` empty | `AI_NOT_CONFIGURED` | "The AI tutor is not set up yet: GROQ_API_KEY is empty…" |
-  | LLM timeout or outage | `AI_UNAVAILABLE` | "The AI tutor took too long to answer…" |
+  | Ollama model not installed | `AI_NOT_CONFIGURED` | "The AI tutor's model is not installed on this computer yet…" |
+  | LLM timeout, or Ollama not running | `AI_UNAVAILABLE` | "The AI tutor took too long to answer…" |
 
 **`GET /chat/history`** returns the user's 50 newest **answered** messages, oldest first. Each has its citations; the source file name is looked up through chunk → source_document, and a deleted chunk shows "Unknown source".
 
@@ -466,7 +466,7 @@ The answer text refers to citations as `[1]`, `[2]`, ..., in list order. `refuse
 cd backend  && npm test     # 166 tests: name rule (letters only, no digits or symbols, spaces tidied), two-step login (code emailed after the right password, no token until /auth/login/verify, wrong/locked code, resend only while a login waits, mail failure, LOGIN_2FA switch, hashed login codes on a real MongoDB), chat on a real MongoDB (auth required, saves message + citations renumbered [1]..[n], out of scope, rag down / AI key missing -> 503 + failed, validation, user isolation in history, 50 limit, Unknown source, account delete), RagClient (timeout, down, 503 sentence), renumbering, RAG_SERVICE_URL, atlas_index.json shape + 384-d index, + users CRUD, roles, change email, password reset, sessions, delete cascade, admin seed on a real MongoDB, + OTP on a real MongoDB (one email per sign-up, verify, attempts, lock, expiry, resend cooldown, 403 unverified, hashed codes, no codes in logs, throttling), + real-MongoDB auth e2e (register -> row -> login -> generic 401 -> 503 when DB down), env validation, DTO rules, guard, AuthService, schemas, full HTTP auth flow
 cd frontend && npm test     # 171 tests: name rule on sign up and edit profile, two-step login (Login -> code screen, /auth/login/verify, locked code -> log in again, resend), quiz Skip, auth layout copy + Log in/Sign up switch, chat Sources panel + Copy answer, dashboard table + summaries, quiz navigator, chat subject filter + random per-subject suggestions, coded 503 sentence on the chat page, forgot password (link, steps, validation tied to inputs, wrong/expired code, 503 retry, 429), profile (edit name, change password: fresh token, wrong current password on its field, reuse, 401 logout; change email 409 -> code -> done; delete dialog: focus, Cancel/Escape, wrong password, 503, success -> Register), admin (role guard, own row locked, role change, confirmed delete, search, pagination, 503 retry), OTP boxes (typing, paste, Backspace), resend countdown, verify errors (wrong/expired/locked/invalid, 503 retry), register -> verify -> chat, login 403 -> verify, 429/503 messages, mastery colours (0.5 / 0.7 boundaries), priorities, insufficient data, quiz keyboard, data hook, chat API requests (subjectId), citation panel, out of scope, retry/timeout, UI components, Quiz, Dashboard priorities (P = w(1-M)), navigation, routes and auth, form validation, Chat page (send, Enter/Shift+Enter, history,
                             #   citations, refusal style, service down, session expired, retry), mock API
-cd rag-service && .venv\Scripts\python.exe -m pytest   # 196 tests: citation snippets (claim-matched, noise/heading skipped, <= 200 chars), Q&A service (answer + citations, out of scope without an LLM call, threshold/margin, Groq retry/timeout, empty key, API, CORS, lazy model), junk filter, syllabus re-ranking, cleaning, chunking, OCR page choice, subjects, page cache, progress, embedding config, dimension check, retrieval, re-embed (resume, no duplicates, low-memory pause; fake embedder, local mongod), storage estimate
+cd rag-service && .venv\Scripts\python.exe -m pytest   # 205 tests: fine-tuning pipeline (topic sampling, Q&A quality checks, /answer prompt format, citations, split, evaluation measures), citation snippets (claim-matched, noise/heading skipped, <= 200 chars), Q&A service (answer + citations, out of scope without an LLM call, threshold/margin, Ollama request/timeout/not running/model missing, API, CORS, lazy model), junk filter, syllabus re-ranking, cleaning, chunking, OCR page choice, subjects, page cache, progress, embedding config, dimension check, retrieval, re-embed (resume, no duplicates, low-memory pause; fake embedder, local mongod), storage estimate
 ```
 
 Backend tests need **no database**: `test/in-memory-users.service.ts` replaces MongoDB with an array, while the real
@@ -502,4 +502,4 @@ Setup, every step explained, the settings and the measured performance are in **
 - Start it: `.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --port 8000`.
 - Endpoints: `GET /health`, `POST /retrieve`, `POST /answer` (grounded answer with `[n]` citations, or `out_of_scope` without calling the LLM).
 - Command-line search: `python -m app.search "question" --subject biology`.
-- A real answer needs `GROQ_API_KEY` in `.env`.
+- A real answer needs **Ollama** running with `OLLAMA_MODEL` installed: `medprep-tutor` (our fine-tuned model, see `rag-service/finetune/README.md`) or `llama3.2:3b` before fine-tuning. Groq was removed on 2026-12-02: everything runs locally.
