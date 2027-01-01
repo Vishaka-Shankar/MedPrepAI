@@ -11,7 +11,10 @@
     "test": "jest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "db:mark-verified": "ts-node scripts/mark-existing-verified.ts",
-    "db:seed-admin": "ts-node scripts/seed-admin.ts"
+    "db:seed-admin": "ts-node scripts/seed-admin.ts",
+    "db:seed-topics": "ts-node scripts/seed-topics.ts",
+    "db:recompute-mastery": "ts-node scripts/recompute-mastery.ts",
+    "eval:diagnostics": "ts-node scripts/eval-diagnostics.ts"
   },
   "jest": {
     "testEnvironment": "node",

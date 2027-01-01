@@ -1,19 +1,19 @@
-import { QuizData, QuizQuestion } from '../types/quiz';
+import { AnswerResult, CatalogSubject, QuizApi, QuizQuestion, QuizResult, QuizSession, StartQuizRequest } from '../types/quiz';
 
 /**
- * MOCK quiz (the page shows a "Sample data" label). The questions are real Cell transport
- * facts; the page numbers and videos are placeholders. Replaced by the quiz API in M5.
+ * MOCK quiz API for `npm run dev:mock` (no backend). The questions are real Cell transport facts;
+ * the page numbers are placeholders. The real questions come from the backend's question bank.
  */
+interface MockQuestion {
+  id: string;
+  stem: string;
+  options: string[];
+  answerKey: number;
+  explanation: string;
+  source: string;
+}
 
-/** Placeholder video link: a YouTube search for the title (real videos come from the YouTube API in M5). */
-const video = (title: string, duration: string) => ({
-  title,
-  channel: 'Sample channel',
-  duration,
-  url: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${title} MDCAT biology`)}`,
-});
-
-const questions: QuizQuestion[] = [
+const QUESTIONS: MockQuestion[] = [
   {
     id: 'q1',
     stem: 'Which molecule forms the bilayer that makes up most of the plasma membrane?',
@@ -22,7 +22,6 @@ const questions: QuizQuestion[] = [
     explanation:
       'The plasma membrane is a phospholipid bilayer: hydrophilic heads face the water on both sides and hydrophobic tails face inwards.',
     source: 'Biology XI · page 84',
-    video: video('The fluid mosaic model', '6:45'),
   },
   {
     id: 'q2',
@@ -31,7 +30,6 @@ const questions: QuizQuestion[] = [
     answerKey: 2,
     explanation: 'Active transport needs carrier proteins and energy from ATP because it moves substances from low to high concentration.',
     source: 'Biology XI · page 86',
-    video: video('Active transport in 5 minutes', '5:10'),
   },
   {
     id: 'q3',
@@ -41,7 +39,6 @@ const questions: QuizQuestion[] = [
     explanation:
       'Osmosis is passive movement of water across a membrane. Active transport needs energy to move substances against a gradient.',
     source: 'Biology XI · page 87',
-    video: video('Osmosis explained', '8:20'),
   },
   {
     id: 'q4',
@@ -50,7 +47,6 @@ const questions: QuizQuestion[] = [
     answerKey: 0,
     explanation: 'The pump moves three sodium ions out of the cell and two potassium ions in for every ATP it uses.',
     source: 'Biology XI · page 88',
-    video: video('The sodium-potassium pump', '7:05'),
   },
   {
     id: 'q5',
@@ -60,7 +56,6 @@ const questions: QuizQuestion[] = [
     explanation:
       'Facilitated diffusion is still passive (no ATP, down the gradient), but molecules such as glucose need carrier or channel proteins to cross.',
     source: 'Biology XI · page 86',
-    video: video('Diffusion vs facilitated diffusion', '4:30'),
   },
   {
     id: 'q6',
@@ -69,7 +64,6 @@ const questions: QuizQuestion[] = [
     answerKey: 2,
     explanation: 'Charged ions cannot pass through the hydrophobic core of the bilayer, so they use channel (or carrier) proteins.',
     source: 'Biology XI · page 85',
-    video: video('Membrane proteins and ion channels', '6:10'),
   },
   {
     id: 'q7',
@@ -79,7 +73,6 @@ const questions: QuizQuestion[] = [
     explanation:
       'Distilled water has a higher water potential than the cell, so water enters by osmosis; the cell swells and may burst (haemolysis).',
     source: 'Biology XI · page 87',
-    video: video('Tonicity and red blood cells', '5:35'),
   },
   {
     id: 'q8',
@@ -88,7 +81,6 @@ const questions: QuizQuestion[] = [
     answerKey: 1,
     explanation: 'Phagocytosis ("cell eating") takes in large solid particles by wrapping the membrane around them.',
     source: 'Biology XI · page 89',
-    video: video('Endocytosis and exocytosis', '6:50'),
   },
   {
     id: 'q9',
@@ -97,7 +89,6 @@ const questions: QuizQuestion[] = [
     answerKey: 1,
     explanation: 'Cholesterol sits between phospholipids and keeps the membrane stable and fluid over a range of temperatures.',
     source: 'Biology XI · page 84',
-    video: video('Why membranes need cholesterol', '4:15'),
   },
   {
     id: 'q10',
@@ -111,18 +102,65 @@ const questions: QuizQuestion[] = [
     answerKey: 2,
     explanation: 'In a hypertonic solution the water potential is lower outside the cell, so water moves out and the cell shrinks.',
     source: 'Biology XI · page 87',
-    video: video('Hypertonic, hypotonic, isotonic', '7:40'),
   },
 ];
 
-export const MOCK_QUIZ: QuizData = {
-  topic: 'Biology · Cell transport',
-  origin: 'Past paper (2024)',
-  timeRemainingSeconds: 12 * 60 + 40, // 12:40, as in the mockup
-  questions,
-};
+const TOPIC_ID = 'mock-cell';
 
-/** Same shape as the future API call: a Promise of typed data. */
-export function loadMockQuiz(): Promise<QuizData> {
-  return Promise.resolve(MOCK_QUIZ);
-}
+export const MOCK_CATALOG: CatalogSubject[] = [
+  {
+    key: 'biology',
+    name: 'Biology',
+    topics: [
+      { id: TOPIC_ID, name: 'Cell Structure and Function', questionCount: QUESTIONS.length },
+      { id: 'mock-enzymes', name: 'Enzymes', questionCount: 0 },
+    ],
+  },
+  { key: 'chemistry', name: 'Chemistry', topics: [{ id: 'mock-gases', name: 'Gases', questionCount: 0 }] },
+  { key: 'physics', name: 'Physics', topics: [{ id: 'mock-waves', name: 'Waves', questionCount: 0 }] },
+];
+
+const view = (q: MockQuestion): QuizQuestion => ({
+  id: q.id,
+  stem: q.stem,
+  options: q.options,
+  subject: 'Biology',
+  topic: 'Cell Structure and Function',
+  aiGenerated: true,
+  year: null,
+});
+
+let mastery = 0.5;
+let attempts = 0;
+const given = new Map<string, Map<string, boolean>>();
+
+export const mockQuizApi: QuizApi = {
+  catalog: () => Promise.resolve(MOCK_CATALOG),
+  start: (request: StartQuizRequest): Promise<QuizSession> => {
+    const sessionId = `mock-session-${given.size + 1}`;
+    given.set(sessionId, new Map());
+    const questions = QUESTIONS.slice(0, request.count).map(view);
+    const title = request.mode === 'topic' ? 'Biology · Cell Structure and Function' : 'Weakest topics first · All subjects';
+    return Promise.resolve({ sessionId, mode: request.mode, title, timeLimit: questions.length * 60, questions });
+  },
+  answer: (sessionId: string, questionId: string, selectedOption: number): Promise<AnswerResult> => {
+    const q = QUESTIONS.find((x) => x.id === questionId)!;
+    const correct = selectedOption === q.answerKey;
+    given.get(sessionId)?.set(questionId, correct);
+    const masteryBefore = mastery;
+    mastery = 0.7 * mastery + 0.3 * (correct ? 1 : 0);
+    attempts += 1;
+    const [book, page] = q.source.split(' · page ');
+    return Promise.resolve({
+      correct,
+      answerKey: q.answerKey,
+      explanation: q.explanation,
+      source: { book, page: Number(page) },
+      topic: { name: 'Cell Structure and Function', masteryBefore, mastery, attempts },
+    });
+  },
+  finish: (sessionId: string): Promise<QuizResult> => {
+    const answers = [...(given.get(sessionId)?.values() ?? [])];
+    return Promise.resolve({ score: answers.filter(Boolean).length, answered: answers.length, total: 10 });
+  },
+};

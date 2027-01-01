@@ -6,9 +6,9 @@ Final Year Project, SZABIST Karachi (Vishaka Shankar Golani, Sonia Soofi; superv
 
 | Part | Tech | Status |
 |---|---|---|
-| `backend/` | NestJS, TypeScript, Mongoose | Auth + all ERD schemas ✅ |
-| `frontend/` | React, Vite, TypeScript | Login/Register + email code verification, protected layout ✅ |
-| `rag-service/` | Python 3.12, LlamaIndex, bge-small-en-v1.5 (BGE-M3 selectable), Tesseract, FastAPI, Ollama (our fine-tuned `medprep-tutor`) | Ingestion pipeline ✅, Q&A service ✅ (`/retrieve`, `/answer`) |
+| `backend/` | NestJS, TypeScript, Mongoose | Auth + all ERD schemas ✅, chat ✅, practice quizzes + diagnostic engine + dashboard API ✅ |
+| `frontend/` | React, Vite, TypeScript | Login/Register + email code verification ✅, chat ✅, quiz + dashboard on the real API ✅ |
+| `rag-service/` | Python 3.12, LlamaIndex, bge-small-en-v1.5 (BGE-M3 selectable), Tesseract, FastAPI, Ollama (our fine-tuned `medprep-tutor`) | Ingestion pipeline ✅, Q&A service ✅ (`/retrieve`, `/answer`), MCQ generation ✅, evaluation tools ✅ |
 | Database | MongoDB Atlas + Atlas Vector Search | Schemas + indexes + vector index ✅ |
 
 ---
@@ -36,7 +36,9 @@ cp .env.example .env     # then fill in MONGODB_URI and JWT_SECRET
 | `PORT` | backend | API port (default 3000) |
 | `FRONTEND_ORIGIN` | backend | The only browser origin allowed by CORS |
 | `LOGIN_2FA` | backend | Two-step login: `true` (default) emails a 6-digit login code after the right password; `false` = password only |
-| `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | backend `npm run db:seed-admin` | The first admin account (see *Users, roles and password reset*) |
+| `MASTERY_ALPHA` | backend | Diagnostic model: how much the latest answer moves a topic's mastery (default 0.3; see section 4, quizzes) |
+| `ADMIN_EMAILS` | backend | **The only emails that may be admins: the project team** (Sonia and Vishaka), comma-separated (see *Admin accounts*) |
+| `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | backend `npm run db:seed-admin` | Optional: create one listed admin account directly, without signing up |
 | `VITE_API_URL` | frontend | Where the React app finds the API |
 | `MONGODB_URI`, `TESSERACT_CMD`, `OCR_*`, `DATA_RAW_DIR`, `EMBED_*`, `CHUNK_*` | rag-service | Ingestion pipeline settings (table in `rag-service/README.md`) |
 | `RAG_SERVICE_URL`, `OLLAMA_*`, `LLM_TIMEOUT_SECONDS`, `SIMILARITY_THRESHOLD`, `RETRIEVAL_MARGIN`, `BACKEND_ORIGIN` | rag-service | Q&A service (`rag-service/README.md` section 10) |
@@ -65,6 +67,28 @@ It is `chunk_vector_index_384` on `chunks.embedding384` (384 dimensions for bge-
 The old `chunk_vector_index` on `chunks.embedding` (1024-d BGE-M3) stays as a backup until its removal is approved.
 `rag-service/setup_vector_index.py` creates the configured model's index, waits for it, and proves it is queryable. The Atlas UI steps are in `rag-service/README.md` section 5.
 The app itself does not build indexes on start (`autoIndex: false`), so startup stays fast and predictable.
+
+**Syllabus topics** (run once, and again after editing the file):
+
+```bash
+cd backend
+npm run db:seed-topics
+```
+
+This writes the **52 units of the PMDC MDCAT 2025 syllabus** (Biology 16, Chemistry 20, Physics 16; `config/mdcat-syllabus-2025.json`)
+into `subjects` and `topics`, with each topic's weightage w_t:
+- Subject share = its MCQs in the 2025 paper over the 162 science MCQs (Biology 81 → 50%, Chemistry 45 → 27.8%, Physics 36 → 22.2%).
+  These are the current PMDC numbers; proposal Figure 1 shows the older 200-MCQ paper.
+- PMDC publishes no per-unit weightage, so a subject's share is split **equally** over its units (Biology units 3.13% each,
+  Chemistry and Physics 1.39% each). All 52 weights sum to 1. A unit's `"weight"` in the file changes its part later
+  (e.g. from past-paper topic frequency); this is SRS TBD-1.
+- Safe to re-run: topics are matched by (subject, name), so ids never change. A topic dropped from the file keeps its row
+  (old questions may point to it) but gets weightage 0.
+
+Not in the ERD, added for the quiz (documented in the schema files):
+- `questions.explanation`: why the key is right, written from the source passage (shown after an answer, REQ-PRQ-4).
+- `quiz_sessions.questionIds`: the questions a quiz asked; answers are accepted only for these.
+- `attempts` has a unique index on (quizSessionId, questionId): one answer per question per quiz.
 
 ## 4. Backend: authentication (`backend/src/auth`)
 
@@ -203,21 +227,42 @@ How the backend behaves when the database is unreachable:
 | DELETE | `/users/me` | token | any | `{ password }` | `{ message }` |
 | GET | `/users` | token | admin | `?page=1&limit=20&search=` (limit max 50) | `{ items, page, limit, total, totalPages }` |
 | GET | `/users/:id` | token | admin | | a profile, or 404 |
-| PATCH | `/users/:id/role` | token | admin | `{ role: "student" or "admin" }` | the updated profile |
+| PATCH | `/users/:id/role` | token | admin | `{ role: "student" }` (`"admin"` is refused: 403 `ADMIN_LOCKED`) | the updated profile |
 | DELETE | `/users/:id` | token | admin | | `{ message }` |
 
 **Roles.** `@Roles('admin')` on a route, checked by `RolesGuard`. It is registered globally right after `JwtAuthGuard`, so it always sees the logged-in user. A student gets **403**.
 `request.user` is loaded from the database on every request, so a role change takes effect immediately.
-An admin **cannot change their own role or delete themselves** through `/users/:id` (403). This also means the last admin can never demote themselves away.
+An admin **cannot change their own role or delete themselves** through `/users/:id` (403).
 
-**The first admin:**
-1. Set `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the root `.env`. The password must be 8-72 characters with a letter and a number.
-2. Run:
+**Admin accounts: only the project team** (requested at the mid evaluation, 2026-12). Admin access is limited to Sonia and
+Vishaka. Their emails are listed in the root `.env`:
+
+```
+ADMIN_EMAILS=sonia@example.com,vishaka@example.com
+```
+
+An account is an admin only when **both** are true: its role in the database is `admin`, **and** its email is in `ADMIN_EMAILS`
+(`src/users/admin-emails.ts`; `RolesGuard` checks the list on every admin request). So:
+- **The app never makes anyone an admin.** `PATCH /users/:id/role` with `"admin"` → 403 `ADMIN_LOCKED`.
+- **One team admin can't demote or delete the other** (403 `ADMIN_LOCKED`), and nobody can change their own role.
+- **A team admin can't move their account to an email outside the list** (change-email → 403 `ADMIN_LOCKED`), because that
+  would quietly remove their admin access.
+- **An old "admin" account whose email is not on the list** (e.g. a test account) gets 403 on every admin route, and the seed
+  turns it back into a student.
+
+**Setting up the two admin accounts:**
+1. Both of you sign up in the app with your own email (and verify it with the emailed code), as normal students.
+2. Put both emails in `ADMIN_EMAILS` in the root `.env`.
+3. Run:
    ```bash
    cd backend
-   npm run db:seed-admin   # creates the admin with emailVerified=true; safe to run again
+   npm run db:seed-admin   # safe to run again
    ```
-   If an account with that email already exists, it is promoted to admin and **keeps its own password**. The script prints only the masked email.
+   Each listed account becomes an admin and **keeps its own password**. A listed email with no account yet is reported ("sign up
+   first, then run again"); any other admin becomes a student. The script prints only masked emails.
+   - Without signing up: `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` (8-72 characters with a letter and a number) create
+     that one listed account directly, with the email already verified.
+4. Log out and in again (or refresh): the **Admin** link appears in the sidebar.
 
 **Password rules and errors.** Every new password (register, change, reset) is 8-72 characters with a letter and a number (`src/auth/dto/validators.ts`). It is hashed with bcrypt, cost 10.
 - **Wrong current password:** `PATCH /users/me/password`, `change-email` and `DELETE /users/me` answer **403** `{ code: "WRONG_PASSWORD" }`. Not 401, because the user *is* logged in; a 401 would look like an expired session.
@@ -292,6 +337,44 @@ cd backend; npm run start:dev                                                   
 cd frontend; npm run dev                                                                        # http://localhost:5173
 ```
 
+### Practice quizzes, diagnostics and dashboard (`src/quiz`, `src/diagnostics`, `src/dashboard`)
+
+All routes need a JWT; a student only ever sees their own quizzes, attempts and mastery.
+
+| Route | What it does |
+|---|---|
+| `GET /quiz/catalog` | Subjects and their topics, each with its number of questions |
+| `POST /quiz/sessions {mode, topicId?, subject?, count}` | Starts a quiz. `mode: "topic"` = one topic (topicId); `mode: "adaptive"` = "weakest topics first", from one subject or all. `count` 5 to 30 (default 10). Returns the questions **without** answer keys, and `timeLimit` = 60 s per question |
+| `POST /quiz/sessions/:id/answers {questionId, selectedOption}` | Records the attempt (REQ-PRQ-3), updates the topic's mastery, returns `correct`, `answerKey`, the explanation, its source (book + page) and the mastery before/after |
+| `POST /quiz/sessions/:id/finish` | Ends the quiz: `{score, answered, total}` (skipped questions have no attempt) |
+| `GET /dashboard` | Summary, attempts and accuracy per subject, and every syllabus topic with weightage, mastery and attempts |
+
+**The diagnostic model** (proposal 5.1, `src/diagnostics/mastery.ts`, plain functions with unit tests):
+- After each answer `M_t ← (1 − α)·M_t + α·c` (c = 1 right, 0 wrong; M_t starts at 0.5; α = `MASTERY_ALPHA`, default 0.3).
+  The update is **one atomic MongoDB update**, so two answers at the same moment can't overwrite each other.
+- Priority `P_t = w_t·(1 − M_t)`; topics with fewer than 5 answers are "insufficient data" and not ranked.
+- **Adaptive quizzes** (REQ-PRQ-7) draw each question's topic with probability proportional to P_t (never-practised topics
+  count with M_t = 0.5), then pick questions inside the topic. Inside a topic, questions the student has never answered come first.
+- **Reproducible** (REQ-DIA-7): `npm run db:recompute-mastery` rebuilds every score from the attempts alone
+  (`-- --check` only reports differences). Run it after changing `MASTERY_ALPHA`.
+
+Errors: no questions for a topic → 409 `NO_QUESTIONS`; answering twice → 409 `ALREADY_ANSWERED`; after finishing → 409
+`QUIZ_FINISHED`; a question not in the quiz or an impossible option → 400; someone else's quiz → 404.
+
+**Diagnostic engine evaluation** (REQ-EVL-6): `npm run eval:diagnostics` runs 1,000 simulated students per setting through the
+real mastery and ranking code and reports the top-3 hit rate for their known weak topics (no database needed). Result (2026-12-28):
+
+| alpha | 5 answers/topic | 10 | 20 | 30 |
+|---|---|---|---|---|
+| 0.1 | 0.58 | 0.71 | 0.81 | 0.83 |
+| 0.2 | 0.69 | 0.75 | 0.78 | 0.78 |
+| **0.3 (default)** | 0.71 | 0.74 | 0.75 | 0.74 |
+| 0.5 | 0.67 | 0.68 | 0.68 | 0.67 |
+
+Random picking would score 0.30. With α = 0.3 the engine stays around **0.74**, below the 0.80 target, however much a student
+practises: it weights recent answers heavily, so the score stays noisy. A smaller α (0.1–0.15) reaches 0.80 after about 20 answers
+per topic but reacts more slowly. α is TBD-9 in the SRS ("tuned during the pilot").
+
 ## 5. Frontend (`frontend/`)
 
 ```bash
@@ -330,8 +413,8 @@ npm run dev              # http://localhost:5173
     - **Delete account:** a confirmation dialog that asks for the password. Success clears the token and opens Register with "Your account has been deleted."
   - **Admin** (`/admin/users`):
     - Only admins see the "Admin" link. `RequireRole` sends everyone else to `/chat`, and the backend refuses non-admins with 403 anyway.
-    - A table with search (name or email), Previous/Next pagination (10 per page), a role dropdown (Student/Admin) and Delete with a confirmation dialog.
-    - The admin's own row is locked (dropdown and Delete disabled, with a note why), matching the backend rule.
+    - A table with search (name or email), Previous/Next pagination (10 per page), each user's role, and Delete with a confirmation dialog.
+    - Roles are shown, not edited: admin rows say **"Admin (project team)"** and can't be deleted (with a note why), matching the backend rule that admin rights come only from `ADMIN_EMAILS`.
   - **Shared pieces:**
     - `components/ui/TextField.tsx`: label, hint and error tied to the input with `aria-describedby` and `aria-invalid`.
     - `components/ui/ConfirmDialog.tsx`: a modal with `role="dialog"`. Focus moves inside, Tab stays inside, Escape cancels, and focus returns to the button that opened it.
@@ -377,33 +460,33 @@ The visual design is **direction A "Clinical"** (chosen 2026-11-06 from two dire
 - Focus rings are visible, and light teal on navy.
 - Colour is never the only signal: quiz options say "Correct answer" or "Your answer (incorrect)", the quiz navigator buttons are named "Question 3, incorrect", and mastery bars show the % plus a screen-reader level (Weak, Fair, Strong).
 
-### Quiz and Dashboard (mock data, ready for the API)
+### Quiz and Dashboard (on the real API since 2026-12-28)
 
-These pages follow direction A (above). They are **not backed by the API yet**, so each shows a small "Sample data" label.
-
-**How the data flows** (so the mock can be swapped for the API without touching the pages):
-```
-src/types/quiz.ts, dashboard.ts       typed shapes (QuizData, DashboardData)
-src/mocks/quiz.ts, dashboard.ts       typed mock data + loadMock...(): Promise<data>
-src/hooks/useQuizData.ts              one data hook per page -> { data, loading, error, reload }
-src/hooks/useDashboardData.ts         (built on useAsyncData)
-```
-To use the API later, change the loader inside `useQuizData` / `useDashboardData` to an API call returning the same type, and set `QUIZ_IS_SAMPLE` / `DASHBOARD_IS_SAMPLE` to false.
+Both pages use the backend (`src/api/quiz.ts`, `src/api/dashboard.ts`). `npm run dev:mock` still shows them with sample data
+(and a "Sample data" label) without a backend.
 
 **Quiz** (`/quiz`):
-- **Header card:** "Biology · Cell transport · Past paper (2024)", "Question n of 10", a timer (counts down from the mock data, display only) and a segmented progress bar (teal = done, navy = current, grey = remaining).
-- **Options A to D:** letter badges; neutral until answered. After answering, the wrong choice is red with **"Your answer (incorrect)"** and the right one is green with **"Correct answer"**. The words are always shown, so colour is not the only signal.
-- **Explanation card:** "Why C is correct" with the text and a source chip, plus **Watch to revise** (video title as a placeholder link, channel and duration).
-- **Navigator** (right, below the question on phones): buttons 1 to 10 coloured by right, wrong or skipped, the current one outlined. You can jump to any question up to the furthest one reached; later ones are disabled.
-- **Footer:** Previous, **Skip** and Next question. **Skip** (added 2026-11-06) is for a question the student does not know: it moves on without answering, so no attempt is recorded and the score is unaffected. The navigator marks it **skipped** (dashed amber) and the student can go back and answer it; "n of m correct · k skipped" sits above the navigator. Skipping the last question opens the results, which say how many were skipped and offer **Answer skipped questions**. Skip is disabled once a question is answered.
-- **Keyboard:** **A to D** answer; **S** skips; **Enter** goes to the next question. Enter is ignored while a button has focus, because the browser already clicks that button.
+- **Setup card:** "Weakest topics first" (adaptive, all subjects or one) or "One topic" (subject, then topic; topics with no
+  questions yet can't be picked), and 5, 10 or 20 questions. `/quiz?topic=<id>` (from the dashboard) opens on that topic;
+  `/quiz?mode=adaptive` on "Weakest topics first". An empty question bank says how to fill it.
+- **Header card:** the quiz title ("Biology · Enzymes"), "Question n of m" (plus subject and topic in adaptive quizzes), a
+  countdown of one minute per question (the quiz ends at 0:00, as in the exam) and a segmented progress bar.
+- **"AI-generated" label** on generated questions (REQ-PRQ-5); "Past paper (year)" for past-paper questions.
+- **Options A to D:** the backend checks the answer (the page never has the key before answering). The wrong choice turns red
+  with **"Your answer (incorrect)"**, the right one green with **"Correct answer"**; the words are always shown.
+- **Explanation card:** "Correct!" or "Not quite: C is correct", the explanation, its **source** ("Biology XI · page 112"), and
+  the topic's **mastery before → after** this answer.
+- **Navigator**, **Skip** and **keyboard** (A to D, S, Enter) work as before. At the end, unanswered questions are offered once
+  more ("Answer skipped questions" / "Finish quiz"); the result card shows the score and links to the dashboard.
 
 **Dashboard** (`/dashboard`):
-- **Header:** the "Sample data" label and "Good morning/afternoon/evening, <name>".
-- **Summary cards:** Accuracy (64%, "82 of 128 answers correct"), Topics practised, **Weak topics** (mastery below 0.5) and **Strongest topic**.
-- **Study priorities table:** every topic with enough data, ranked by **P = weightage × (1 − mastery)** (proposal 5.1), **computed from the data** in `src/lib/mastery.ts`. Each row: rank, topic with its subject and a one-line reason ("Heavily tested, mastery low"), a mastery bar (orange below 0.5, teal otherwise, the % always written), attempts and the score. 6 rows, then **Show all**. Topics with fewer than 5 attempts are never ranked; the table's footer names them.
-- **Next up** (navy card): the top priority topic with its reason and "Start 10 questions" (links to `/quiz`); **Practise top 3 topics** at the top right links there too.
-- **By subject:** average mastery of each subject's ranked topics (`subjectAverages()`).
+- **Summary cards:** Accuracy, Topics practised, **Weak topics** (mastery below 0.5) and **Strongest topic** (never a weak one).
+- **Study priorities table:** every topic with 5+ answers, ranked by **P = weightage × (1 − mastery)**, computed in
+  `src/lib/mastery.ts`. The footer names practised topics that still need 5+ answers and counts the topics not practised yet.
+  A new student sees "No topic has 5+ answers yet".
+- **Next up:** the top priority with **Practise this topic** (`/quiz?topic=<id>`); **Practise weakest topics** (top right) starts
+  an adaptive quiz.
+- **By subject:** average mastery of the ranked topics, plus answers and % correct per subject (REQ-DSH-4).
 - The colour rule is still **one helper**, `masteryTone()`: below 0.5 weak, 0.5 to below 0.7 fair, 0.7 or more strong, fewer than 5 attempts "Insufficient data".
 - **API client (`src/api/client.ts`):** one axios instance that attaches `Authorization: Bearer <token>` and turns server errors into readable messages.
 - The register form checks the same rules as the backend for instant feedback; the backend still validates everything.
@@ -463,10 +546,10 @@ The answer text refers to citations as `[1]`, `[2]`, ..., in list order. `refuse
 ## 6. Tests
 
 ```bash
-cd backend  && npm test     # 166 tests: name rule (letters only, no digits or symbols, spaces tidied), two-step login (code emailed after the right password, no token until /auth/login/verify, wrong/locked code, resend only while a login waits, mail failure, LOGIN_2FA switch, hashed login codes on a real MongoDB), chat on a real MongoDB (auth required, saves message + citations renumbered [1]..[n], out of scope, rag down / AI key missing -> 503 + failed, validation, user isolation in history, 50 limit, Unknown source, account delete), RagClient (timeout, down, 503 sentence), renumbering, RAG_SERVICE_URL, atlas_index.json shape + 384-d index, + users CRUD, roles, change email, password reset, sessions, delete cascade, admin seed on a real MongoDB, + OTP on a real MongoDB (one email per sign-up, verify, attempts, lock, expiry, resend cooldown, 403 unverified, hashed codes, no codes in logs, throttling), + real-MongoDB auth e2e (register -> row -> login -> generic 401 -> 503 when DB down), env validation, DTO rules, guard, AuthService, schemas, full HTTP auth flow
-cd frontend && npm test     # 171 tests: name rule on sign up and edit profile, two-step login (Login -> code screen, /auth/login/verify, locked code -> log in again, resend), quiz Skip, auth layout copy + Log in/Sign up switch, chat Sources panel + Copy answer, dashboard table + summaries, quiz navigator, chat subject filter + random per-subject suggestions, coded 503 sentence on the chat page, forgot password (link, steps, validation tied to inputs, wrong/expired code, 503 retry, 429), profile (edit name, change password: fresh token, wrong current password on its field, reuse, 401 logout; change email 409 -> code -> done; delete dialog: focus, Cancel/Escape, wrong password, 503, success -> Register), admin (role guard, own row locked, role change, confirmed delete, search, pagination, 503 retry), OTP boxes (typing, paste, Backspace), resend countdown, verify errors (wrong/expired/locked/invalid, 503 retry), register -> verify -> chat, login 403 -> verify, 429/503 messages, mastery colours (0.5 / 0.7 boundaries), priorities, insufficient data, quiz keyboard, data hook, chat API requests (subjectId), citation panel, out of scope, retry/timeout, UI components, Quiz, Dashboard priorities (P = w(1-M)), navigation, routes and auth, form validation, Chat page (send, Enter/Shift+Enter, history,
+cd backend  && npm test     # 208 tests: admin = project team only (ADMIN_EMAILS: no promotion through the API, team admins can't demote/delete each other or leave the list by changing email, off-list admins refused, seed syncs the list), quizzes on a real MongoDB (catalog, topic and adaptive quizzes without answer keys, attempts, mastery 0.5 -> 0.65 -> 0.455, citations, double answers, other users, finish, unseen first, 409/404/400), dashboard (own data only, per-subject accuracy), mastery recompute, syllabus weights + idempotent seed, diagnostic model + adaptive sampling + simulated students, name rule (letters only, no digits or symbols, spaces tidied), two-step login (code emailed after the right password, no token until /auth/login/verify, wrong/locked code, resend only while a login waits, mail failure, LOGIN_2FA switch, hashed login codes on a real MongoDB), chat on a real MongoDB (auth required, saves message + citations renumbered [1]..[n], out of scope, rag down / AI key missing -> 503 + failed, validation, user isolation in history, 50 limit, Unknown source, account delete), RagClient (timeout, down, 503 sentence), renumbering, RAG_SERVICE_URL, atlas_index.json shape + 384-d index, + users CRUD, roles, change email, password reset, sessions, delete cascade, admin seed on a real MongoDB, + OTP on a real MongoDB (one email per sign-up, verify, attempts, lock, expiry, resend cooldown, 403 unverified, hashed codes, no codes in logs, throttling), + real-MongoDB auth e2e (register -> row -> login -> generic 401 -> 503 when DB down), env validation, DTO rules, guard, AuthService, schemas, full HTTP auth flow
+cd frontend && npm test     # 179 tests: quiz setup (adaptive / one topic, ?topic=, empty bank, start errors), quiz against the API (answer checked by the backend, explanation + source + mastery change, save errors, finish, skipped questions, time up), dashboard on GET /dashboard (new student, load error, per-subject accuracy), name rule on sign up and edit profile, two-step login (Login -> code screen, /auth/login/verify, locked code -> log in again, resend), quiz Skip, auth layout copy + Log in/Sign up switch, chat Sources panel + Copy answer, dashboard table + summaries, quiz navigator, chat subject filter + random per-subject suggestions, coded 503 sentence on the chat page, forgot password (link, steps, validation tied to inputs, wrong/expired code, 503 retry, 429), profile (edit name, change password: fresh token, wrong current password on its field, reuse, 401 logout; change email 409 -> code -> done; delete dialog: focus, Cancel/Escape, wrong password, 503, success -> Register), admin (role guard, roles shown not edited, team admin rows locked, confirmed delete, search, pagination, 503 retry), OTP boxes (typing, paste, Backspace), resend countdown, verify errors (wrong/expired/locked/invalid, 503 retry), register -> verify -> chat, login 403 -> verify, 429/503 messages, mastery colours (0.5 / 0.7 boundaries), priorities, insufficient data, quiz keyboard, data hook, chat API requests (subjectId), citation panel, out of scope, retry/timeout, UI components, Quiz, Dashboard priorities (P = w(1-M)), navigation, routes and auth, form validation, Chat page (send, Enter/Shift+Enter, history,
                             #   citations, refusal style, service down, session expired, retry), mock API
-cd rag-service && .venv\Scripts\python.exe -m pytest   # 205 tests: fine-tuning pipeline (topic sampling, Q&A quality checks, /answer prompt format, citations, split, evaluation measures), citation snippets (claim-matched, noise/heading skipped, <= 200 chars), Q&A service (answer + citations, out of scope without an LLM call, threshold/margin, Ollama request/timeout/not running/model missing, API, CORS, lazy model), junk filter, syllabus re-ranking, cleaning, chunking, OCR page choice, subjects, page cache, progress, embedding config, dimension check, retrieval, re-embed (resume, no duplicates, low-memory pause; fake embedder, local mongod), storage estimate
+cd rag-service && .venv\Scripts\python.exe -m pytest   # 274 tests: MCQ generation (every rule, passage choice, answer check, no repeats, target, resume), evaluation tools (Recall@k/MRR, BM25, the RAGAs metrics with a fake judge, MCQ accuracy, review sheet), fine-tuning pipeline (topic sampling, Q&A quality checks, /answer prompt format, citations, split, evaluation measures), citation snippets (claim-matched, noise/heading skipped, <= 200 chars), Q&A service (answer + citations, out of scope without an LLM call, threshold/margin, Ollama request/timeout/not running/model missing, API, CORS, lazy model), junk filter, syllabus re-ranking, cleaning, chunking, OCR page choice, subjects, page cache, progress, embedding config, dimension check, retrieval, re-embed (resume, no duplicates, low-memory pause; fake embedder, local mongod), storage estimate
 ```
 
 Backend tests need **no database**: `test/in-memory-users.service.ts` replaces MongoDB with an array, while the real

@@ -8,6 +8,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import * as bcrypt from 'bcrypt';
 import { Model, Types } from 'mongoose';
@@ -15,9 +16,11 @@ import { BCRYPT_ROUNDS, isDuplicateKeyError } from '../auth/auth.service';
 import { otpFailure } from '../auth/otp-errors';
 import { OTP_VALID_MINUTES, OtpService } from '../auth/otp.service';
 import { TokenService } from '../auth/token.service';
+import { AppEnv } from '../config/env';
 import { MailService } from '../mail/mail.service';
 import { ChatMessage } from '../schemas/chat-message.schema';
 import { Citation } from '../schemas/citation.schema';
+import { ADMIN_LOCKED, ADMIN_LOCKED_MESSAGE, isTeamAdminEmail } from './admin-emails';
 import { AssignableRole } from './dto/account.dto';
 import { PublicUser, UsersService } from './users.service';
 
@@ -40,6 +43,7 @@ export interface UserListResponse {
 @Injectable()
 export class AccountService {
   private readonly logger = new Logger(AccountService.name);
+  private readonly adminEmails: string[];
 
   constructor(
     private readonly users: UsersService,
@@ -48,7 +52,10 @@ export class AccountService {
     private readonly tokens: TokenService,
     @InjectModel(ChatMessage.name) private readonly chatModel: Model<ChatMessage>,
     @InjectModel(Citation.name) private readonly citationModel: Model<Citation>,
-  ) {}
+    config: ConfigService<AppEnv, true>,
+  ) {
+    this.adminEmails = config.get('ADMIN_EMAILS', { infer: true });
+  }
 
   // ---------- own account ----------
 
@@ -75,6 +82,7 @@ export class AccountService {
   /** Step 1 of an email change: check the password, then send a code to the NEW address. */
   async requestEmailChange(user: PublicUser, newEmail: string, password: string): Promise<{ message: string; email: string }> {
     if (newEmail === user.email) throw new BadRequestException('This is already your email address');
+    this.keepTeamEmail(user, newEmail);
     await this.checkPassword(user.id, password); // before the 409, so the route can't probe emails without the password
     if (await this.users.existsByEmail(newEmail)) throw new ConflictException(EMAIL_IN_USE);
 
@@ -103,6 +111,8 @@ export class AccountService {
 
     // Someone may have registered this address during the 10 minutes
     if (await this.users.existsByEmail(result.email)) throw new ConflictException(EMAIL_IN_USE);
+    const current = await this.users.findById(userId);
+    if (current) this.keepTeamEmail(current, result.email);
     let user: PublicUser | null;
     try {
       user = await this.users.updateEmail(userId, result.email);
@@ -139,6 +149,9 @@ export class AccountService {
   async setRole(admin: PublicUser, targetId: string, role: AssignableRole): Promise<PublicUser> {
     // Also guarantees there is always at least one admin left
     if (targetId === admin.id) throw new ForbiddenException('You cannot change your own role');
+    const target = await this.getById(targetId); // 404 if missing
+    // Admin rights come only from ADMIN_EMAILS + npm run db:seed-admin: never given or taken away here
+    if (role === 'admin' || target.role === 'admin') throw adminLocked();
     const user = await this.users.setRole(targetId, role);
     if (!user) throw new NotFoundException(USER_NOT_FOUND);
     this.logger.log(`Admin ${admin.id} set the role of user ${targetId} to ${role}`);
@@ -147,13 +160,25 @@ export class AccountService {
 
   async deleteByAdmin(admin: PublicUser, targetId: string): Promise<{ message: string }> {
     if (targetId === admin.id) throw new ForbiddenException('Admins cannot delete themselves here. Use DELETE /users/me.');
-    await this.getById(targetId); // 404 if missing
+    const target = await this.getById(targetId); // 404 if missing
+    if (target.role === 'admin') throw adminLocked(); // one team member can't delete the other
     await this.deleteUserAndData(targetId);
     this.logger.log(`Admin ${admin.id} deleted user ${targetId}`);
     return { message: 'User and their data deleted.' };
   }
 
   // ---------- helpers ----------
+
+  /** A team admin can't move their account to an email outside ADMIN_EMAILS (they would lose admin access). */
+  private keepTeamEmail(user: PublicUser, newEmail: string): void {
+    if (user.role === 'admin' && !isTeamAdminEmail(newEmail, this.adminEmails)) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: ADMIN_LOCKED,
+        message: `${ADMIN_LOCKED_MESSAGE} Add the new address to ADMIN_EMAILS first.`,
+      });
+    }
+  }
 
   /** Returns the stored hash if `password` is right; 403 otherwise (the user is logged in, so not 401). */
   private async checkPassword(userId: string, password: string): Promise<string> {
@@ -180,4 +205,12 @@ export class AccountService {
     await this.otp.discardAll(userId);
     await this.users.deleteById(userId);
   }
+}
+
+function adminLocked(): ForbiddenException {
+  return new ForbiddenException({
+    statusCode: 403,
+    code: ADMIN_LOCKED,
+    message: `${ADMIN_LOCKED_MESSAGE} Admin rights are given with npm run db:seed-admin and can't be changed here.`,
+  });
 }

@@ -36,6 +36,11 @@ export class Question {
 
   @Prop({ required: true, default: false })
   aiGenerated!: boolean;
+
+  // Not in the ERD: why the key is right, written from the source passage (SRS REQ-PRQ-4).
+  // Shown after a wrong answer, with the passage's book and page as the citation.
+  @Prop({ trim: true, default: '' })
+  explanation!: string;
 }
 
 export const QuestionSchema = SchemaFactory.createForClass(Question);

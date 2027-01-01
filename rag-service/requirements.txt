@@ -27,4 +27,7 @@ httpx==0.28.1                              # calls Ollama (local LLM); also Fast
 # Tests
 pytest==9.1.1
 
-# Later milestones add: ragas, rank-bm25
+# Evaluation (SRS 4.7): evaluation/
+rank-bm25==0.2.2                           # BM25 keyword baseline for the retrieval evaluation
+ragas==0.4.4                               # faithfulness / answer relevancy (local judge model in Ollama)
+langchain-ollama==1.2.0                    # lets RAGAs call the judge model in Ollama

@@ -360,6 +360,7 @@ cd D:\MedPrep-AI\rag-service
    - `app/snippets.py` picks the sentence or short window that best supports the claim (the answer sentence with that `[n]`, weighted ×2) and the question, by shared content words. It needs no extra model.
    - It skips OCR noise (fewer than 60% real words) and heading-only fragments (under 6 words or mostly CAPITALS), and keeps the snippet to 200 characters or less, cut at a word.
    - Before this, the snippet was the chunk's first 200 characters, e.g. ". . ae Sai SS 7 __. Forms and Functions in Pian}…" for osmosis.
+   - **No valid citation left** (the model replied "The syllabus material I found does not answer this question.", or wrote an answer without citing a passage): the reply is `{status: "out_of_scope", answer: "The syllabus material I found does not answer this question.", citations: []}`, so an answer without a source is never shown (REQ-QA-4) and the chat shows it as a refusal.
 6. **LLM failure:** a timeout, Ollama not running, or the model not installed gives `{status: "error", code: "LLM_NOT_CONFIGURED" | "LLM_UNAVAILABLE", answer: "<friendly sentence>", citations: []}`.
 
 **Tests** (for the Q&A service, plus 1 for the topic filter in `test_retrieval.py`). They use the fake embedder, `MockLLMProvider`, `httpx.MockTransport` for Ollama, and the local mongod; never a real model or Atlas. They cover:
@@ -416,3 +417,63 @@ The proposal names **BGE-M3** (1024 dimensions). The pipeline now uses **BAAI/bg
 ## 12. Our own model: fine-tuning `medprep-tutor`
 
 See **[`finetune/README.md`](finetune/README.md)** for the step-by-step guide. In short: the textbook chunks become about 1,000 MDCAT question-and-answer examples (written by Ollama on the Mac, kept only if the answer's words come from the chunk), in exactly the prompt format of `/answer`. Llama 3.2 3B is then fine-tuned with LoRA on a free Colab GPU, converted to GGUF and loaded into Ollama as `medprep-tutor`, and compared with the untrained model on test questions from passages it never saw.
+
+## 13. Practice questions: generating MCQs (`questions/`, SRS 4.4)
+
+The quiz needs a question bank. No structured past-paper MCQs exist yet, so the bank is filled with MCQs **generated from the
+textbook passages**, one syllabus topic at a time, and labelled "AI-generated" in the app (REQ-PRQ-5).
+
+```bash
+# once, in backend/: the 52 syllabus topics with their weightage
+npm run db:seed-topics
+# then, in rag-service/ (Ollama running, llama3.1:8b pulled):
+.venv/bin/python -m questions.generate --per-topic 5      # quick first pass (Mac)
+.venv/bin/python -m questions.generate                    # top every topic up to 10
+.venv/bin/python -m questions.generate --subject biology --topic Enzymes --dry-run   # look first, save nothing
+```
+
+How one topic is filled (`questions/generate.py`):
+1. **Passages:** the tutor's own vector search (`retrieval.search`, inside the topic's subject) for the topic name and for each of
+   its syllabus subtopics (`config/mdcat-syllabus-2025.json`), taken in turns so the whole unit is covered. Exercise pages,
+   OCR noise and short chunks are skipped (the fine-tuning filter, `finetune/export_chunks.drop_reason`).
+2. **Writing:** the local model (`llama3.1:8b`, the one that wrote the fine-tuning data) writes up to 2 MCQs per passage, with an
+   explanation, as JSON (Ollama structured output).
+3. **Rules** (`questions/mcq.py`, each one unit-tested). An MCQ is thrown away if: not exactly 4 different options; no valid key;
+   "all/none of the above" or "both A and B"; it mentions "the passage"; Markdown/LaTeX; the correct option's words are not in the
+   passage; the explanation's words are not mostly from the passage; or the topic already has the same question.
+4. **Answer check:** the model answers the MCQ again from the passage *without* the key; if it picks a different option, the MCQ is
+   thrown away (a cheap guard against wrong keys and two correct options).
+5. **Saved** in `questions` with `aiGenerated: true`, the topic, the passage's chunk id (the explanation's citation in the quiz) and
+   the options **shuffled**, because models put the right answer first far too often.
+
+Re-running only tops up topics below `--per-topic` (SRS TBD-7) and never reuses a passage for the same topic, so it can be
+stopped (Ctrl+C) and started again. The end of the run lists topics still below target (some units have few textbook pages).
+Time: an estimate from the fine-tuning run with the same model (about 1,000 Q&A pairs in 1.5–2 hours): roughly 10–20 seconds
+per kept MCQ, so `--per-topic 5` for all 52 topics is about an hour and 10 per topic about two. The log shows minutes elapsed.
+Before students use the bank, review a sample
+(section 14, `mcq_review`).
+
+## 14. Evaluation (`evaluation/`, SRS 4.7)
+
+Each script prints a table and saves it to `data/evaluation/` (git-ignored). Install the extra packages once:
+`.venv/bin/python -m pip install rank-bm25==0.2.2 ragas==0.4.4 langchain-ollama==1.2.0`.
+
+| Requirement | Command | Needs |
+|---|---|---|
+| REQ-EVL-1 test set | `evaluation/common.load_testset`: the 92 answerable questions of the fine-tuning TEST split, each with a reference answer and the passage it was written from | `data/finetune/test.jsonl` |
+| REQ-EVL-2 retrieval | `python -m evaluation.retrieval_eval` → Recall@3, Recall@5, MRR of the tutor's dense search vs a BM25 keyword baseline, both over all textbook chunks | Atlas, embedding model |
+| REQ-EVL-3 answers | `python -m evaluation.ragas_eval` → RAGAs faithfulness and answer relevancy of the live tutor (judge: `llama3.1:8b` in Ollama, nothing leaves the laptop), plus `manual_review.csv` with 30 answers and empty verdict columns for the team | Atlas, Ollama |
+| REQ-EVL-4 MCQ accuracy | `python -m evaluation.mcq_accuracy` → accuracy of the tutor model on bank MCQs with and without retrieved passages | Atlas, Ollama, question bank |
+| REQ-EVL-5 generated MCQs | `python -m evaluation.mcq_review export` → `mcq_review.csv` (50 random generated MCQs with their source passage); both reviewers fill y/n; then `python -m evaluation.mcq_review score data/evaluation/mcq_review.csv` | question bank |
+| REQ-EVL-6 diagnostic engine | `npm run eval:diagnostics` in `backend/` (simulated students; root README section 4) | nothing |
+
+Notes for the report:
+- The "right" passage for a test question is the chunk it was written from, so another passage that also answers it counts as a
+  miss: Recall@k is a lower bound. Questions written from a passage share its words, which favours BM25. **BM25 on the 92 test
+  questions over the 3,126 textbook chunks: Recall@3 0.85, Recall@5 0.86, MRR 0.71** (measured 2026-12-28); the dense number
+  comes from running `retrieval_eval` against Atlas.
+- REQ-EVL-2 in the SRS names BGE-M3; the tutor now uses bge-small (section 11), and `retrieval_eval` measures whichever model
+  `EMBED_MODEL_NAME` selects.
+- RAGAs with a small local judge is slower and noisier than with a large hosted one; read it together with the manual review.
+- MCQ accuracy on AI-generated questions is an upper bound for "with retrieval" (search can find the passage the question was
+  written from). Past-paper MCQs would be the fair test once a past-paper import exists.

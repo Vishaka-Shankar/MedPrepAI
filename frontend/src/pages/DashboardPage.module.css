@@ -98,8 +98,11 @@
   color: var(--color-text-muted);
 }
 
-/* Wide tables scroll inside the card on phones */
+/* Wide tables scroll inside the card on phones. position: relative keeps the table's
+   screen-reader-only text (position: absolute) inside this box; without it that text
+   made the whole page scroll sideways at 360 px. */
 .tableScroll {
+  position: relative;
   overflow-x: auto;
 }
 
@@ -291,4 +294,16 @@
   .title {
     font-size: 1.3rem;
   }
+}
+
+.subjectMeta {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.emptyRow {
+  padding: var(--space-5) 20px;
+  color: var(--color-text-muted);
+  text-align: center;
 }

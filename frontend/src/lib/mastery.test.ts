@@ -15,6 +15,7 @@ import {
 } from './mastery';
 
 const topic = (name: string, weightage: number, mastery: number, attempts = 10): TopicStat => ({
+  topicId: name,
   subject: 'Biology',
   name,
   weightage,
@@ -89,8 +90,16 @@ describe('priority P = weightage x (1 - mastery)', () => {
   });
 });
 
+describe('strongestTopic', () => {
+  it('is the ranked topic with the highest mastery, but never a weak one', () => {
+    expect(strongestTopic([topic('A', 0.03, 0.6), topic('B', 0.03, 0.8), topic('C', 0.03, 0.9, 2)])?.name).toBe('B');
+    expect(strongestTopic([topic('Weak', 0.03, 0.08)])).toBeNull();
+  });
+});
+
 describe('dashboard summaries', () => {
   const t = (subject: TopicStat['subject'], name: string, weightage: number, mastery: number, attempts: number): TopicStat => ({
+    topicId: name,
     subject,
     name,
     weightage,

@@ -108,6 +108,11 @@ def answer_question(question: str, retrieve: Callable[..., Retrieval], get_llm: 
         return error(str(exc))
 
     answer, cited = clean_citations(raw, len(context))
+    if not cited:
+        # REQ-QA-4: every answer needs a source. No valid citation (the model said NO_ANSWER, or
+        # wrote an answer without citing a passage) means nothing backs it, so it is not shown.
+        log.info("The LLM gave no valid citation; treated as not answerable")
+        return {"status": "out_of_scope", "answer": NO_ANSWER, "citations": []}
     claims = claims_by_citation(answer)
     citations = [{"n": n, "chunkId": str(context[n - 1].chunk_id), "source": context[n - 1].source,
                   "page": context[n - 1].page,

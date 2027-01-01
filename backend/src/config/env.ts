@@ -1,3 +1,4 @@
+import { parseAdminEmails } from '../users/admin-emails';
 /**
  * Reads and checks environment variables once at startup.
  * If something is missing the app refuses to start with a clear message,
@@ -19,6 +20,10 @@ export interface AppEnv {
   MAIL_FROM: string;
   // Two-step login: after the right password, a 6-digit code is emailed. true unless set to false.
   LOGIN_2FA: boolean;
+  // Diagnostic model: how strongly the latest answer moves a topic's mastery (SRS TBD-9). Default 0.3.
+  MASTERY_ALPHA: number;
+  // The only emails that may be admins: the project team (src/users/admin-emails.ts)
+  ADMIN_EMAILS: string[];
 }
 
 export function validateEnv(raw: Record<string, unknown>): AppEnv {
@@ -45,7 +50,13 @@ export function validateEnv(raw: Record<string, unknown>): AppEnv {
     SMTP_PASS: str('SMTP_PASS', ''),
     MAIL_FROM: '',
     LOGIN_2FA: login2fa !== 'false',
+    MASTERY_ALPHA: Number(str('MASTERY_ALPHA', '0.3')),
+    // ADMIN_EMAILS (comma-separated); older .env files only have ADMIN_EMAIL, which counts as a list of one
+    ADMIN_EMAILS: [],
   };
+  const admins = parseAdminEmails(str('ADMIN_EMAILS', '') || str('ADMIN_EMAIL', ''));
+  env.ADMIN_EMAILS = admins.emails;
+  if (admins.invalid.length) errors.push(`ADMIN_EMAILS has entries that are not email addresses: ${admins.invalid.join(', ')}`);
   // Gmail only accepts mail "from" the account itself, so default to the SMTP user when it is an
   // address. Mailtrap-style usernames are not addresses, so those get a placeholder sender.
   const userIsAddress = env.SMTP_USER.includes('@');
@@ -70,6 +81,9 @@ export function validateEnv(raw: Record<string, unknown>): AppEnv {
     errors.push('SMTP_USER and SMTP_PASS are required when SMTP_HOST is set');
   }
 
+  if (!(env.MASTERY_ALPHA > 0 && env.MASTERY_ALPHA < 1)) {
+    errors.push('MASTERY_ALPHA must be a number between 0 and 1 (e.g. 0.3)');
+  }
   if (login2fa !== 'true' && login2fa !== 'false') {
     errors.push('LOGIN_2FA must be true or false');
   }

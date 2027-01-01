@@ -64,4 +64,20 @@ describe('validateEnv', () => {
   it('requires a user and password when SMTP_HOST is set', () => {
     expect(() => validateEnv({ ...valid, SMTP_HOST: 'smtp.gmail.com' })).toThrow('SMTP_USER and SMTP_PASS are required');
   });
+
+  describe('ADMIN_EMAILS (the project team)', () => {
+    it('reads a comma-separated list, lowercased, without repeats', () => {
+      const env = validateEnv({ ...valid, ADMIN_EMAILS: ' Sonia@Example.com, vishaka@example.com ,sonia@example.com' });
+      expect(env.ADMIN_EMAILS).toEqual(['sonia@example.com', 'vishaka@example.com']);
+    });
+
+    it('an older .env with only ADMIN_EMAIL counts as a list of one; neither set = nobody is admin', () => {
+      expect(validateEnv({ ...valid, ADMIN_EMAIL: 'Admin@Example.com' }).ADMIN_EMAILS).toEqual(['admin@example.com']);
+      expect(validateEnv({ ...valid }).ADMIN_EMAILS).toEqual([]);
+    });
+
+    it('refuses entries that are not email addresses', () => {
+      expect(() => validateEnv({ ...valid, ADMIN_EMAILS: 'sonia@example.com, vishaka' })).toThrow(/ADMIN_EMAILS has entries that are not email addresses: vishaka/);
+    });
+  });
 });

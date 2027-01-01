@@ -84,31 +84,23 @@ describe('admin role guard', () => {
 });
 
 describe('admin users table', () => {
-  it("disables the role dropdown and Delete on the admin's own row only", async () => {
-    users.list.mockResolvedValue(pageOf([admin, ayesha]));
+  it('shows roles without a dropdown; admin rows (the project team) cannot be deleted', async () => {
+    const mate: User = { id: 'a2', name: 'Vishaka Golani', email: 'vishaka@example.com', role: 'admin', emailVerified: true };
+    users.list.mockResolvedValue(pageOf([admin, mate, ayesha]));
     openAs(admin, '/admin/users');
     await screen.findByRole('table');
 
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(within(row('Sadia Admin')).getByText('(you)')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Role for Sadia Admin' })).toBeDisabled();
+    expect(within(row('Sadia Admin')).getByText('Admin (project team)')).toBeInTheDocument();
+    expect(within(row('Vishaka Golani')).getByText('Admin (project team)')).toBeInTheDocument();
+    expect(within(row('Ayesha Khan')).getByText('Student')).toBeInTheDocument();
+
     expect(screen.getByRole('button', { name: 'Delete Sadia Admin' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Delete Sadia Admin' })).toHaveAccessibleDescription(/cannot change your own role/);
-
-    expect(screen.getByRole('combobox', { name: 'Role for Ayesha Khan' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Delete Vishaka Golani' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete Vishaka Golani' })).toHaveAccessibleDescription(/only for the project team/);
     expect(screen.getByRole('button', { name: 'Delete Ayesha Khan' })).toBeEnabled();
-  });
-
-  it('changes a role from the dropdown', async () => {
-    const user = userEvent.setup();
-    users.list.mockResolvedValue(pageOf([admin, ayesha]));
-    users.setRole.mockResolvedValue({ ...ayesha, role: 'admin' });
-    openAs(admin, '/admin/users');
-
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'Role for Ayesha Khan' }), 'admin');
-
-    expect(users.setRole).toHaveBeenCalledWith('u1', 'admin');
-    expect(await screen.findByRole('status')).toHaveTextContent('Ayesha Khan is now an admin.');
-    expect(screen.getByRole('combobox', { name: 'Role for Ayesha Khan' })).toHaveValue('admin');
+    expect(users.setRole).not.toHaveBeenCalled();
   });
 
   it('deletes only after confirming, then reloads the page', async () => {

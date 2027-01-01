@@ -1,9 +1,10 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { User } from '../api/auth';
-import { ASSIGNABLE_ROLES, AssignableRole, UserPage, usersApi } from '../api/users';
+import { UserPage, usersApi } from '../api/users';
 import { useAuth } from '../auth/AuthContext';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { Pill } from '../components/ui/Pill';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { TextField } from '../components/ui/TextField';
 import { useApiError } from '../hooks/useApiError';
@@ -11,12 +12,13 @@ import styles from './AdminUsersPage.module.css';
 import { ROLE_LABELS } from './profile/ProfileDetails';
 
 export const PAGE_SIZE = 10;
-const SELF_NOTE = 'You cannot change your own role or delete your own account here.';
+export const TEAM_NOTE =
+  'Admin access is only for the project team (Sonia and Vishaka): the emails in ADMIN_EMAILS, made admins with npm run db:seed-admin. Team accounts cannot be deleted here.';
 
 /**
  * /admin/users (admins only; RequireRole guards the route and the backend checks again).
- * One page of users from GET /users, with search, a role dropdown and delete per row.
- * The admin's own row is locked, matching the backend rule.
+ * One page of users from GET /users, with search and delete per row. Roles are shown, not edited:
+ * admin rights belong to the project team only (ADMIN_EMAILS), so admin rows are locked.
  */
 export function AdminUsersPage() {
   const { user: me } = useAuth();
@@ -29,7 +31,6 @@ export function AdminUsersPage() {
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0); // +1 reloads the page
 
-  const [pendingId, setPendingId] = useState<string | null>(null); // row with a role change in flight
   const [status, setStatus] = useState('');
   const [actionError, setActionError] = useState('');
 
@@ -63,21 +64,6 @@ export function AdminUsersPage() {
     setSearchInput('');
     setSearch('');
     setPage(1);
-  }
-
-  async function changeRole(target: User, role: AssignableRole) {
-    setStatus('');
-    setActionError('');
-    setPendingId(target.id);
-    try {
-      const updated = await usersApi.setRole(target.id, role);
-      setData((d) => d && { ...d, items: d.items.map((u) => (u.id === updated.id ? updated : u)) });
-      setStatus(`${updated.name} is now ${role === 'admin' ? 'an admin' : 'a student'}.`);
-    } catch (err) {
-      setActionError(toMessage(err)); // the dropdown still shows the saved role
-    } finally {
-      setPendingId(null);
-    }
   }
 
   async function confirmDelete() {
@@ -171,7 +157,8 @@ export function AdminUsersPage() {
               <tbody>
                 {data.items.map((u) => {
                   const isMe = u.id === me?.id;
-                  const locked = isMe || pendingId === u.id || deleting;
+                  const isAdmin = u.role === 'admin';
+                  const locked = isMe || isAdmin || deleting;
                   return (
                     <tr key={u.id} className={isMe ? styles.meRow : undefined}>
                       <td>
@@ -181,33 +168,14 @@ export function AdminUsersPage() {
                       <td className={styles.email}>{u.email}</td>
                       <td>{u.emailVerified ? 'Yes' : 'No'}</td>
                       <td>
-                        <select
-                          className={styles.select}
-                          aria-label={`Role for ${u.name}`}
-                          aria-describedby={isMe ? 'self-note' : undefined}
-                          value={u.role}
-                          disabled={locked}
-                          onChange={(e) => void changeRole(u, e.target.value as AssignableRole)}
-                        >
-                          {ASSIGNABLE_ROLES.map((role) => (
-                            <option key={role} value={role}>
-                              {ROLE_LABELS[role]}
-                            </option>
-                          ))}
-                          {/* FYP-II role: shown if a user has it, but it can't be given here */}
-                          {u.role === 'instructor' && (
-                            <option value="instructor" disabled>
-                              {ROLE_LABELS.instructor}
-                            </option>
-                          )}
-                        </select>
+                        {isAdmin ? <Pill variant="active">Admin (project team)</Pill> : <Pill variant="outline">{ROLE_LABELS[u.role]}</Pill>}
                       </td>
                       <td>
                         <Button
                           variant="danger"
                           className={styles.deleteButton}
                           aria-label={`Delete ${u.name}`}
-                          aria-describedby={isMe ? 'self-note' : undefined}
+                          aria-describedby={locked ? 'team-note' : undefined}
                           disabled={locked}
                           onClick={() => {
                             setDeleteError('');
@@ -222,8 +190,8 @@ export function AdminUsersPage() {
                 })}
               </tbody>
             </table>
-            <p id="self-note" className={styles.note}>
-              {SELF_NOTE}
+            <p id="team-note" className={styles.note}>
+              {TEAM_NOTE}
             </p>
           </div>
         )}

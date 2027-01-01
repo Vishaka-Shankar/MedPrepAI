@@ -32,6 +32,11 @@ export class QuizSession {
   // Number of correct answers
   @Prop({ required: true, min: 0, default: 0 })
   score!: number;
+
+  // Not in the ERD: the questions this quiz asked, in order. Answers are only accepted for these,
+  // so a student can't send attempts for questions they were never given.
+  @Prop({ type: [{ type: Types.ObjectId, ref: 'Question' }], default: [] })
+  questionIds!: Types.ObjectId[];
 }
 
 export const QuizSessionSchema = SchemaFactory.createForClass(QuizSession);

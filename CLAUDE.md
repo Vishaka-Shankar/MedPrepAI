@@ -18,8 +18,8 @@ Source of truth: `docs/proposal.pdf`. The database design comes from the ERD in 
   - Trade-off: English-only, 384 dims, 512 tokens; weaker on benchmarks. Not yet measured on our data.
   - 621 chunks keep BGE-M3 vectors and `chunk_vector_index` for a Recall@k/MRR comparison.
   - Switch back: rag-service/README.md section 11 (reembed_chunks.py must be allowed to fill `embedding`).
-- LLM: Groq hosted (Llama 3.1 / Qwen2.5) or Ollama locally, chosen by `LLM_PROVIDER` in .env.
-  Groq retired Llama 3.1 8B (2026-10-29), so the user chose `qwen/qwen3.8-27b` (the Qwen family).
+- LLM: Ollama only (Groq removed 2026-12): the tutor is our fine-tuned `medprep-tutor` (Llama 3.2 3B + LoRA,
+  rag-service/finetune/), `OLLAMA_MODEL` in .env. Question generation and the RAGAs judge use `llama3.1:8b`.
 - Evaluation: RAGAs, BM25 baseline, Recall@k, MRR
 - Architecture: NestJS is the app; Python FastAPI `/rag-service` does ingestion and RAG; NestJS calls it over HTTP
 - External: YouTube Data API (video recommendations, M5)
@@ -28,16 +28,19 @@ Source of truth: `docs/proposal.pdf`. The database design comes from the ERD in 
 ```
 backend/      NestJS API (src/auth, src/users, src/schemas, scripts/db-setup.ts, test/)
 frontend/     React + Vite (src/api, src/auth, src/components/{ui,layout,chat}, src/pages, src/styles, src/lib, src/types, src/hooks, src/mocks)
-              Quiz/Dashboard use typed mocks (src/mocks) via one data hook per page (src/hooks); swap the loader for the API later
+              Quiz/Dashboard use the API (src/api/quiz.ts, dashboard.ts); src/mocks only for `npm run dev:mock`
               Plain CSS: tokens in src/styles/tokens.css + CSS modules; no UI library/Tailwind. Design: docs/design/*.png
-rag-service/  Python 3.12: ingestion pipeline (ingest.py, ingestion/, tests/); Q&A service app/ (FastAPI, M4)
+rag-service/  Python 3.12: ingestion (ingest.py, ingestion/); Q&A service app/ (FastAPI); finetune/; questions/ (MCQ
+              generation); evaluation/ (SRS 4.7); tests/
+config/       mdcat-syllabus-2025.json: the 52 syllabus units + subject MCQ counts (backend seeds topics, rag-service reads subtopics)
 data/         raw + processed documents (git-ignored)
 docs/         proposal, ERD, design mockups (docs/design: chat, quiz, dashboard)
 .env          single env file at repo root, shared by all services (git-ignored)
 ```
 
 ## Commands
-- Backend: `cd backend` → `npm run start:dev` | `npm test` | `npm run typecheck` | `npm run db:setup`
+- Backend: `cd backend` → `npm run start:dev` | `npm test` | `npm run typecheck` | `npm run db:setup` | `db:seed-topics` |
+  `db:recompute-mastery [-- --check]` | `eval:diagnostics`
 - Frontend: `cd frontend` → `npm run dev` | `npm test` | `npm run typecheck`
 - rag-service: `cd rag-service` → `.venv\Scripts\python.exe ingest.py --all` | `--mixed` | `--file PATH --pages 1-40` | `--stop` | `-m pytest` | `check_db.py --show 3` | `setup_vector_index.py` | `download_model.py`
   (resumable: page cache in `data/processed/*.pages.jsonl`, progress in `rag-service/logs/ingest.log`; long runs start with
@@ -51,9 +54,9 @@ docs/         proposal, ERD, design mockups (docs/design: chat, quiz, dashboard)
 - Q&A service `rag-service/app/`:
   - Start: `python -m uvicorn app.main:create_app --factory --port 8000` (factory: importing it opens nothing). CLI: `python -m app.search "q" --subject biology --k 5`.
   - `relevance.py`: best score >= SIMILARITY_THRESHOLD (0.80), keep >= max(threshold, best - RETRIEVAL_MARGIN 0.05), junk safety net.
-  - `answer.py`: not relevant or no textbook chunk -> out_of_scope, LLM NOT called. Otherwise <= 4 textbook chunks of ~800 chars as [1]..[n]; invalid [n] stripped.
+  - `answer.py`: not relevant or no textbook chunk -> out_of_scope, LLM NOT called. Otherwise <= 4 textbook chunks of ~800 chars as [1]..[n]; invalid [n] stripped; no valid [n] left (incl. the NO_ANSWER reply) -> out_of_scope with NO_ANSWER (REQ-QA-4).
   - `snippets.py`: citation snippet = the sentence/window sharing most content words with the claim (x2) and question; skips OCR noise/headings; <= 200 chars.
-  - `llm.py`: Groq/Ollama over httpx, 20 s timeout, 1 retry. MockLLMProvider is tests-only; an empty GROQ_API_KEY is an error, never a silent mock.
+  - `llm.py`: Ollama over httpx. MockLLMProvider is tests-only; a missing model is a clear error (LLM_NOT_CONFIGURED), never a silent mock.
   - `main.py`: lazy model load after a 1 GB free-RAM check (no waiting: 503), CORS = BACKEND_ORIGIN only, DB/RAM problems -> 503. About 70 MB before the model loads.
   - Tests inject `Services(...)` fakes (tests/qa_helpers.py FakeSearch, MockLLMProvider, httpx.MockTransport).
 - Embedding model: ONE source, `rag-service/config.py` `EMBED_MODELS`. Each model has a name, dims, field, index, max tokens, folder,
@@ -77,10 +80,10 @@ Conventions: every primary key is Mongo `_id`; foreign keys are camelCase Object
 | source_documents | subjectId→subjects (null for mixed MDCAT files in data/raw/mdcat), ingestionRunId→ingestion_runs, type (`syllabus`/`past_paper`/`textbook`), source, board; +fileHash, pages, ocrPages, ingestedAt, isSample (ingestion bookkeeping) | fileHash UK |
 | chunks | docId→source_documents, subjectId→subjects (copied for vector filtering), topicId→topics (or null), page, text, embedding384[384] (bge-small, current), embedding[1024] (BGE-M3, backup until removal approved), contentHash, isSample | contentHash UK; Atlas vector indexes `chunk_vector_index_384` on embedding384 (current) and `chunk_vector_index` on embedding (old); cosine, filters subjectId + topicId |
 | citations | chatMessageId→chat_messages, chunkId→chunks, page, snippet | chatMessageId |
-| questions | topicId→topics, sourceChunkIds[]→chunks, year, stem, options[], answerKey (0-based), aiGenerated | topicId |
+| questions | topicId→topics, sourceChunkIds[]→chunks, year, stem, options[], answerKey (0-based), aiGenerated; +explanation (not in ERD) | topicId |
 | video_resources | topicId→topics, youtubeId, title, status (`active`/`hidden`) | youtubeId UK |
-| quiz_sessions | userId→users, topicId→topics, mode (`topic`/`adaptive`), timeLimit (s), status (`in_progress`/`completed`), score | (userId, createdAt) |
-| attempts | userId→users, questionId→questions, quizSessionId→quiz_sessions, selectedOption (0-based), correct, timestamp | (userId, timestamp), quizSessionId |
+| quiz_sessions | userId→users, topicId→topics, mode (`topic`/`adaptive`), timeLimit (s), status (`in_progress`/`completed`), score; +questionIds[] (not in ERD) | (userId, createdAt) |
+| attempts | userId→users, questionId→questions, quizSessionId→quiz_sessions, selectedOption (0-based), correct, timestamp | (userId, timestamp), (quizSessionId, questionId) UK |
 | topic_mastery | userId→users, topicId→topics, mastery M_t (default 0.5), attemptCount | (userId, topicId) UK |
 | review_items *(FYP-II)* | userId→users, questionId→questions, dueAt, intervalDays | (userId, questionId) UK, (userId, dueAt) |
 | chat_messages | userId→users, question, inputMode (`text`/`voice`), answer, status (`pending`/`answered`/`failed`); +subjectId→subjects (null = all), outOfScope (not in ERD; chat page needs them) | (userId, createdAt) |
@@ -93,8 +96,32 @@ Indexes are created by `npm run db:setup` (`autoIndex` is off in the app).
 Enum fields typed as a union (`'a' | 'b'`) MUST declare `type: String` in `@Prop`, or the schema crashes under
 per-file compilation (dev server and Jest). `schemas.spec.ts` checks this.
 
-## Diagnostic model (proposal 5.1)
-`M_t ← (1 − α)·M_t + α·c` (α = 0.3, M_t starts at 0.5); `P_t = w_t·(1 − M_t)`; rank by P_t; fewer than 5 attempts = "insufficient data".
+## Diagnostic model (proposal 5.1) (done)
+`M_t ← (1 − α)·M_t + α·c` (α = MASTERY_ALPHA, default 0.3; M_t starts at 0.5); `P_t = w_t·(1 − M_t)`; rank by P_t; fewer than 5 attempts = "insufficient data".
+- Pure functions in `backend/src/diagnostics/mastery.ts` (update, priority, masteryFromHistory, rankTopics, sampleTopicsByPriority, seededRandom).
+- Topics: `npm run db:seed-topics` writes the 52 PMDC 2025 units from `config/mdcat-syllabus-2025.json`; subject share = MCQs/162
+  (81/45/36), split equally over its units (PMDC gives no per-unit weights; a unit `weight` changes it). Weights sum to 1.
+- `recompute.ts` + `npm run db:recompute-mastery`: rebuild topic_mastery from attempts (REQ-DIA-7). `simulate.ts` + `npm run eval:diagnostics`:
+  REQ-EVL-6 (alpha 0.3 gives a ~0.74 top-3 hit rate; 0.1 reaches 0.8 after ~20 answers/topic).
+
+## Quiz + dashboard (done)
+- `src/quiz`: `GET /quiz/catalog`, `POST /quiz/sessions {mode topic|adaptive, topicId?, subject?, count 5-30}` (no answer keys sent),
+  `POST /quiz/sessions/:id/answers {questionId, selectedOption}` (attempt + atomic pipeline update of topic_mastery; returns key,
+  explanation, source book/page, mastery before/after), `POST /quiz/sessions/:id/finish`. Errors 409 NO_QUESTIONS / ALREADY_ANSWERED /
+  QUIZ_FINISHED, 400 foreign question/option, 404 other user's quiz. Unseen questions first; adaptive = topics drawn ∝ P_t.
+  `QUIZ_RANDOM` provider (tests pass seededRandom). Time limit 60 s per question.
+- `src/dashboard`: `GET /dashboard` → summary, per-subject attempts/correct, all topics (weightage, mastery, attempts). Own data only.
+- Tests: `test/quiz.db.e2e.spec.ts` (real AppModule + mongodb-memory-server; syncIndexes for Attempt/TopicMastery because autoIndex is off).
+- Frontend: QuizPage = setup (adaptive/one topic, ?topic=, ?mode=adaptive) + runner (backend checks answers) + results;
+  Dashboard reads GET /dashboard. Selects use <label htmlFor> so their accessible name is just the label.
+
+## Question bank + evaluation (done)
+- `rag-service/questions/`: `python -m questions.generate [--per-topic 10] [--subject] [--topic] [--dry-run] [--model]`.
+  Passages via retrieval.search per topic + subtopics; llama3.1:8b writes MCQs (JSON schema); rules in `questions/mcq.py`;
+  second call answers without the key (must match); options shuffled; saved aiGenerated with sourceChunkIds. Resumable.
+- `rag-service/evaluation/`: retrieval_eval (dense vs BM25, Recall@3/5, MRR), ragas_eval (ragas 0.4.4, judge llama3.1:8b via
+  langchain-ollama, project embedder wrapped; RAGAS_DO_NOT_TRACK set), mcq_accuracy (with/without retrieval), mcq_review
+  (export/score CSV). Outputs in data/evaluation/. Test set = finetune TEST split (92 answerable questions).
 
 ## Auth + users (done)
 - `POST /auth/register` → 201 `{ message, email }` + emails a 6-digit OTP (no token). `POST /auth/verify-otp {email, code}` → `{ accessToken, user }`.
@@ -110,7 +137,11 @@ per-file compilation (dev server and Jest). `schemas.spec.ts` checks this.
 - Users (`src/users`): UsersService = DB access only; AccountService = rules; UsersController = `/users/me*` (any user) and
   `/users`, `/users/:id`, `/users/:id/role`, `DELETE /users/:id` (`@Roles('admin')`, global `RolesGuard` after JwtAuthGuard).
   Admins can't change their own role or delete themselves via `:id`. Wrong current password = 403 `WRONG_PASSWORD` (not 401).
-  First admin: `npm run db:seed-admin` (ADMIN_NAME/EMAIL/PASSWORD in .env; an existing account is promoted, password kept).
+  Admins = project team only (mid evaluation): emails in ADMIN_EMAILS (.env). Admin = role "admin" in DB AND email listed
+  (RolesGuard checks the list). API never grants admin (PATCH role "admin" -> 403 ADMIN_LOCKED), can't demote/delete another
+  admin, an admin can't change email to an unlisted one. `npm run db:seed-admin` = syncAdmins(): promote listed accounts
+  (password kept), report missing ones, demote unlisted admins; optional ADMIN_NAME/EMAIL/PASSWORD create one listed account.
+  Admin page shows roles (no dropdown); admin rows locked. src/users/admin-emails.ts.
 - Sessions: JWT carries `tv` = user.tokenVersion; JwtStrategy refuses a mismatch. Password change/reset does `$inc tokenVersion`.
 - Password reset: `POST /auth/forgot-password` (always the same answer, even if mail fails) and `/auth/reset-password` (same OTP rules; deletes all the user's codes).
   Change email: `/users/me/change-email` sends a `change_email` code to the NEW address (stored on the OTP row); `/verify` applies it.
@@ -128,7 +159,6 @@ per-file compilation (dev server and Jest). `schemas.spec.ts` checks this.
   rag down -> 503 `RAG_UNAVAILABLE`; rag `status:error` -> 503 `AI_NOT_CONFIGURED` / `AI_UNAVAILABLE`; the message is kept as `failed`.
 - `renumber.ts`: the frontend links `[n]` to citations[n-1], so `[3][4]` -> `[1][2]`, `[1, 2]` -> `[1][2]`. Sources via chunk -> source_document.
 - Tests: `test/chat.db.e2e.spec.ts` overrides `RagClient` with a fake. The chat page shows a coded 503's own sentence.
-- Groq retired `llama-3.1-8b-instant` (404, 2026-10-29); the user chose `GROQ_MODEL=qwen/qwen3.8-27b`.
 
 ## Rules
 - TypeScript `strict` everywhere. No `any` unless unavoidable and commented.

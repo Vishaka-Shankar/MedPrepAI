@@ -68,9 +68,10 @@ export function weakTopics(topics: TopicStat[]): TopicStat[] {
   return topics.filter((t) => masteryTone(t) === 'amber');
 }
 
-/** The ranked topic with the highest mastery, or null. */
+/** The ranked topic with the highest mastery, or null. A topic below WEAK_BELOW is never called "strongest". */
 export function strongestTopic(topics: TopicStat[]): TopicStat | null {
-  return topics.filter(hasEnoughData).reduce<TopicStat | null>((best, t) => (!best || t.mastery > best.mastery ? t : best), null);
+  const best = topics.filter(hasEnoughData).reduce<TopicStat | null>((b, t) => (!b || t.mastery > b.mastery ? t : b), null);
+  return best && best.mastery >= WEAK_BELOW ? best : null;
 }
 
 /** Average mastery per subject, over its topics with enough data (subjects with none are left out). */

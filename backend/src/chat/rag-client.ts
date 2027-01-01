@@ -28,8 +28,10 @@ export const RAG_DOWN =
   'The question-answering service is not running or cannot be reached. Please try again in a minute.';
 export const RAG_TIMED_OUT = 'The question-answering service took too long to answer. Please try again.';
 
-// The rag-service may load its model (~16 s) and wait for the LLM (20 s, one retry).
-// Below the frontend's 60 s, so the user sees our message, not a browser timeout.
+// The rag-service may load its embedding model (~16 s, first question only) and then wait for the
+// LLM (LLM_TIMEOUT_SECONDS, 45 s by default, no retry). Only the very first question after a restart
+// can need both; if it times out, asking again works. Below the frontend's 60 s, so the user sees
+// our message, not a browser timeout.
 export const RAG_TIMEOUT_MS = 55_000;
 
 @Injectable()

@@ -13,7 +13,7 @@ export class Attempt {
   @Prop({ type: Types.ObjectId, ref: 'Question', required: true })
   questionId!: Types.ObjectId;
 
-  @Prop({ type: Types.ObjectId, ref: 'QuizSession', required: true, index: true })
+  @Prop({ type: Types.ObjectId, ref: 'QuizSession', required: true })
   quizSessionId!: Types.ObjectId;
 
   // 0-based index into the question's options
@@ -30,3 +30,5 @@ export class Attempt {
 export const AttemptSchema = SchemaFactory.createForClass(Attempt);
 // Dashboard: a user's attempts in time order
 AttemptSchema.index({ userId: 1, timestamp: -1 });
+// One answer per question per quiz (a double click can't count twice); also serves lookups by quizSessionId
+AttemptSchema.index({ quizSessionId: 1, questionId: 1 }, { unique: true });

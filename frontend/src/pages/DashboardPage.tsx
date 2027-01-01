@@ -71,10 +71,13 @@ function DashboardView({ data }: { data: DashboardData }) {
   const [showAll, setShowAll] = useState(false);
   const { summary, topics } = data;
   const ranked = rankedTopics(topics); // P = w x (1 - M), highest first
-  const unranked = unrankedTopics(topics);
+  // Practised but fewer than 5 answers; topics never practised are only counted (there are 52)
+  const unranked = unrankedTopics(topics).filter((t) => t.attempts > 0);
+  const notStarted = topics.filter((t) => t.attempts === 0).length;
   const weak = weakTopics(topics);
   const strongest = strongestTopic(topics);
-  const subjects = subjectAverages(topics);
+  const averages = new Map(subjectAverages(topics).map((s) => [s.subject, s.mastery]));
+  const subjects = data.subjects.filter((s) => s.attempts > 0);
   const accuracy = summary.attempts ? Math.round((summary.correct / summary.attempts) * 100) : 0;
   const top = ranked[0];
   const rows = showAll ? ranked : ranked.slice(0, TABLE_ROWS);
@@ -88,11 +91,9 @@ function DashboardView({ data }: { data: DashboardData }) {
             {greeting(new Date().getHours())}, {user?.name ?? 'Student'}
           </h1>
         </div>
-        {ranked.length > 0 && (
-          <Link to="/quiz" className={buttonClass('primary')}>
-            Practise top 3 topics
-          </Link>
-        )}
+        <Link to="/quiz?mode=adaptive" className={buttonClass('primary')}>
+          Practise weakest topics
+        </Link>
       </header>
 
       <section className={styles.kpis} aria-label="Summary">
@@ -116,7 +117,7 @@ function DashboardView({ data }: { data: DashboardData }) {
         <Card as="section" className={styles.kpi} aria-label="Strongest topic">
           <p className={styles.kpiLabel}>Strongest topic</p>
           <p className={styles.kpiValue}>{strongest ? percent(strongest.mastery) : '–'}</p>
-          <p className={styles.kpiNote}>{strongest?.name ?? 'Not enough answers yet'}</p>
+          <p className={styles.kpiNote}>{strongest?.name ?? (ranked.length ? 'No topic at 50% or more yet' : 'Not enough answers yet')}</p>
         </Card>
       </section>
 
@@ -144,8 +145,15 @@ function DashboardView({ data }: { data: DashboardData }) {
                 </tr>
               </thead>
               <tbody>
+                {rows.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className={styles.emptyRow}>
+                      No topic has {MIN_LABEL} answers yet. Take a quiz to see your study priorities.
+                    </td>
+                  </tr>
+                )}
                 {rows.map((t, i) => (
-                  <tr key={t.name}>
+                  <tr key={t.topicId}>
                     <td className={styles.rank}>{i + 1}</td>
                     <td>
                       <span className={styles.topicName}>{t.name}</span>
@@ -165,7 +173,8 @@ function DashboardView({ data }: { data: DashboardData }) {
           </div>
           <div className={styles.tableFoot}>
             <span>
-              {unranked.length > 0 && `${joinNames(unranked)} need ${MIN_LABEL} attempts before they are ranked.`}
+              {unranked.length > 0 && `${joinNames(unranked)} ${unranked.length === 1 ? 'needs' : 'need'} ${MIN_LABEL} attempts before ${unranked.length === 1 ? 'it is' : 'they are'} ranked. `}
+              {notStarted > 0 && `${notStarted} ${notStarted === 1 ? 'topic' : 'topics'} not practised yet.`}
             </span>
             {ranked.length > TABLE_ROWS && (
               <button type="button" className={styles.linkButton} onClick={() => setShowAll(!showAll)}>
@@ -184,8 +193,8 @@ function DashboardView({ data }: { data: DashboardData }) {
                 ? `${priorityReason(top).split(',')[0]} in MDCAT, and your mastery is ${percent(top.mastery)}.`
                 : `Answer at least ${MIN_ATTEMPTS} questions in a topic to see what to study first.`}
             </p>
-            <Link to="/quiz" className={`${buttonClass('outline')} ${styles.nextButton}`}>
-              Start 10 questions
+            <Link to={top ? `/quiz?topic=${top.topicId}` : '/quiz'} className={`${buttonClass('outline')} ${styles.nextButton}`}>
+              {top ? 'Practise this topic' : 'Start a quiz'}
             </Link>
           </Card>
 
@@ -195,17 +204,25 @@ function DashboardView({ data }: { data: DashboardData }) {
                 By subject
               </h2>
               <ul className={styles.subjects}>
-                {subjects.map((s) => (
-                  <li key={s.subject}>
-                    <span className={styles.subjectRow}>
-                      <span className={styles.subjectName}>{s.subject}</span>
-                      <span className={styles.subjectValue}>{percent(s.mastery)} average mastery</span>
-                    </span>
-                    <span className={styles.subjectBar} aria-hidden="true">
-                      <span style={{ width: percent(s.mastery) }} />
-                    </span>
-                  </li>
-                ))}
+                {subjects.map((s) => {
+                  const mastery = averages.get(s.subject);
+                  return (
+                    <li key={s.subject}>
+                      <span className={styles.subjectRow}>
+                        <span className={styles.subjectName}>{s.subject}</span>
+                        <span className={styles.subjectValue}>
+                          {mastery === undefined ? 'mastery: not enough answers yet' : `${percent(mastery)} average mastery`}
+                        </span>
+                      </span>
+                      <span className={styles.subjectBar} aria-hidden="true">
+                        <span style={{ width: percent(mastery ?? 0) }} />
+                      </span>
+                      <span className={styles.subjectMeta}>
+                        {s.attempts} answers · {Math.round((s.correct / s.attempts) * 100)}% correct
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             </Card>
           )}

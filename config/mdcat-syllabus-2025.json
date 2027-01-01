@@ -1,0 +1,491 @@
+{
+  "_about": [
+    "MDCAT syllabus topics for MedPrep AI (FYP-I scope: Biology, Chemistry, Physics).",
+    "Units: PMDC Uniform Curriculum MDCAT 2025 (26 May 2025), also used for MDCAT 2026.",
+    "Subject MCQs: PMDC 2025 weightage table (Biology 81, Chemistry 45, Physics 36 of 180).",
+    "PMDC gives no per-unit weightage, so each subject's share is split equally over its units (SRS TBD-1).",
+    "To change weights later (e.g. from past-paper topic frequency), set a unit's \"weight\" (a relative number) and re-run npm run db:seed-topics.",
+    "subtopics are used by the question generator to find textbook passages for a unit."
+  ],
+  "subjects": [
+    {
+      "key": "biology",
+      "code": "BIO",
+      "name": "Biology",
+      "mcqs": 81,
+      "units": [
+        {
+          "name": "Acellular Life",
+          "subtopics": [
+            "Viruses",
+            "AIDS and HIV infection"
+          ]
+        },
+        {
+          "name": "Bioenergetics",
+          "subtopics": [
+            "Cellular respiration",
+            "Glycolysis",
+            "Krebs cycle",
+            "Electron transport chain",
+            "ATP"
+          ]
+        },
+        {
+          "name": "Biological Molecules",
+          "subtopics": [
+            "Biological importance of water",
+            "Carbohydrates",
+            "Proteins",
+            "Lipids",
+            "RNA",
+            "Conjugated molecules",
+            "Structure of DNA"
+          ]
+        },
+        {
+          "name": "Cell Structure and Function",
+          "subtopics": [
+            "Prokaryotic and eukaryotic cells",
+            "Cytoplasmic organelles",
+            "Cell membrane",
+            "Chromosomes"
+          ]
+        },
+        {
+          "name": "Coordination and Control",
+          "subtopics": [
+            "Receptors",
+            "Neurons",
+            "Nerve impulse",
+            "Brain",
+            "Hormones"
+          ]
+        },
+        {
+          "name": "Enzymes",
+          "subtopics": [
+            "Mode of enzyme action",
+            "Factors affecting the rate of enzyme reactions",
+            "Inhibitors"
+          ]
+        },
+        {
+          "name": "Evolution",
+          "subtopics": [
+            "Concept of evolution",
+            "Lamarckism",
+            "Darwinism"
+          ]
+        },
+        {
+          "name": "Reproduction",
+          "subtopics": [
+            "Human reproductive system",
+            "Menstrual cycle",
+            "Sexually transmitted diseases"
+          ]
+        },
+        {
+          "name": "Support and Movement",
+          "subtopics": [
+            "Human skeleton",
+            "Muscles",
+            "Muscle contraction",
+            "Joints",
+            "Arthritis"
+          ]
+        },
+        {
+          "name": "Inheritance",
+          "subtopics": [
+            "Mendel's laws of inheritance",
+            "Gene linkage and crossing over",
+            "X-linked recessive inheritance"
+          ]
+        },
+        {
+          "name": "Circulation",
+          "subtopics": [
+            "Human heart",
+            "Cardiac cycle",
+            "Blood vessels",
+            "Lymphatic system"
+          ]
+        },
+        {
+          "name": "Immunity",
+          "subtopics": [
+            "Specific defence mechanism",
+            "Antibodies",
+            "Lymphocytes"
+          ]
+        },
+        {
+          "name": "Respiration",
+          "subtopics": [
+            "Human respiratory system",
+            "Lungs",
+            "Breathing"
+          ]
+        },
+        {
+          "name": "Digestion",
+          "subtopics": [
+            "Human digestive system"
+          ]
+        },
+        {
+          "name": "Homeostasis",
+          "subtopics": [
+            "Kidney",
+            "Thermoregulation",
+            "Excretion"
+          ]
+        },
+        {
+          "name": "Biotechnology",
+          "subtopics": [
+            "Biotechnology and health care"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "chemistry",
+      "code": "CHEM",
+      "name": "Chemistry",
+      "mcqs": 45,
+      "units": [
+        {
+          "name": "Fundamental Concepts of Chemistry",
+          "subtopics": [
+            "Moles and Avogadro's number",
+            "Limiting and excess reactants",
+            "Yield"
+          ]
+        },
+        {
+          "name": "Atomic Structure",
+          "subtopics": [
+            "Discovery of proton",
+            "Planck's quantum theory",
+            "Quantum numbers",
+            "Shapes of orbitals",
+            "Spectrum of hydrogen",
+            "Electronic configuration"
+          ]
+        },
+        {
+          "name": "Gases",
+          "subtopics": [
+            "Kinetic molecular theory",
+            "Boyle's law",
+            "Charles's law",
+            "Absolute zero",
+            "Ideal gas equation",
+            "Real and ideal gases"
+          ]
+        },
+        {
+          "name": "Liquids",
+          "subtopics": [
+            "Evaporation",
+            "Boiling point",
+            "Vapour pressure",
+            "Hydrogen bonding",
+            "Anomalous behaviour of water"
+          ]
+        },
+        {
+          "name": "Solids",
+          "subtopics": [
+            "Crystalline solids",
+            "Ionic and molecular crystals",
+            "Crystal lattice",
+            "Lattice energy"
+          ]
+        },
+        {
+          "name": "Chemical Equilibrium",
+          "subtopics": [
+            "Le Chatelier's principle",
+            "Solubility product",
+            "Common ion effect",
+            "Buffer solution",
+            "Haber process"
+          ]
+        },
+        {
+          "name": "Reaction Kinetics",
+          "subtopics": [
+            "Factors affecting rate of reaction",
+            "Order of reaction",
+            "Rate constant"
+          ]
+        },
+        {
+          "name": "Thermochemistry",
+          "subtopics": [
+            "Exothermic and endothermic reactions",
+            "Internal energy",
+            "Laws of thermodynamics",
+            "Hess's law",
+            "Enthalpy"
+          ]
+        },
+        {
+          "name": "Electrochemistry",
+          "subtopics": [
+            "Redox reactions",
+            "Oxidation and reduction",
+            "Balancing chemical equations",
+            "Standard hydrogen electrode"
+          ]
+        },
+        {
+          "name": "Chemical Bonding",
+          "subtopics": [
+            "VSEPR theory",
+            "Sigma and pi bonds",
+            "Hybridization",
+            "Dipole moment",
+            "Bond energy"
+          ]
+        },
+        {
+          "name": "s- and p-Block Elements",
+          "subtopics": [
+            "Periodic trends",
+            "Group I elements",
+            "Group II elements",
+            "Group IV elements"
+          ]
+        },
+        {
+          "name": "Transition Elements",
+          "subtopics": [
+            "Electronic structure of transition elements"
+          ]
+        },
+        {
+          "name": "Fundamental Principles of Organic Chemistry",
+          "subtopics": [
+            "Classification of organic compounds",
+            "Functional groups",
+            "Isomerism"
+          ]
+        },
+        {
+          "name": "Hydrocarbons",
+          "subtopics": [
+            "Alkanes",
+            "Free radical mechanism",
+            "Alkenes",
+            "Benzene",
+            "Resonance",
+            "Alkynes",
+            "Substitution and addition"
+          ]
+        },
+        {
+          "name": "Alkyl Halides",
+          "subtopics": [
+            "Nomenclature and reactivity of alkyl halides",
+            "Substitution and elimination"
+          ]
+        },
+        {
+          "name": "Alcohols and Phenols",
+          "subtopics": [
+            "Alcohols",
+            "Phenols"
+          ]
+        },
+        {
+          "name": "Aldehydes and Ketones",
+          "subtopics": [
+            "Nomenclature of aldehydes and ketones",
+            "Preparation",
+            "Reactions of aldehydes and ketones"
+          ]
+        },
+        {
+          "name": "Carboxylic Acids",
+          "subtopics": [
+            "Preparation of carboxylic acids",
+            "Reactions of carboxylic acids"
+          ]
+        },
+        {
+          "name": "Macromolecules",
+          "subtopics": [
+            "Classification of proteins",
+            "Importance of proteins",
+            "Enzymes as biocatalysts"
+          ]
+        },
+        {
+          "name": "Industrial Chemistry",
+          "subtopics": [
+            "Adhesives",
+            "Dyes",
+            "Polymers"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "physics",
+      "code": "PHY",
+      "name": "Physics",
+      "mcqs": 36,
+      "units": [
+        {
+          "name": "Vectors and Equilibrium",
+          "subtopics": [
+            "Rectangular components",
+            "Scalar product",
+            "Vector product",
+            "Equilibrium"
+          ]
+        },
+        {
+          "name": "Force and Motion",
+          "subtopics": [
+            "Displacement",
+            "Velocity",
+            "Acceleration",
+            "Projectile motion",
+            "Newton's laws of motion",
+            "Momentum",
+            "Collisions"
+          ]
+        },
+        {
+          "name": "Work and Energy",
+          "subtopics": [
+            "Work",
+            "Kinetic energy",
+            "Potential energy",
+            "Power",
+            "Work-energy theorem",
+            "Efficiency"
+          ]
+        },
+        {
+          "name": "Rotational and Circular Motion",
+          "subtopics": [
+            "Angular displacement",
+            "Angular velocity",
+            "Angular and linear quantities"
+          ]
+        },
+        {
+          "name": "Fluid Dynamics",
+          "subtopics": [
+            "Terminal velocity",
+            "Fluid drag",
+            "Equation of continuity",
+            "Bernoulli's equation"
+          ]
+        },
+        {
+          "name": "Waves",
+          "subtopics": [
+            "Progressive waves",
+            "Speed of sound",
+            "Superposition",
+            "Interference",
+            "Stationary waves",
+            "Organ pipes",
+            "Simple harmonic motion"
+          ]
+        },
+        {
+          "name": "Thermodynamics",
+          "subtopics": [
+            "Thermal equilibrium",
+            "Heat",
+            "Molar specific heat",
+            "First law of thermodynamics"
+          ]
+        },
+        {
+          "name": "Electrostatics",
+          "subtopics": [
+            "Coulomb's law",
+            "Electric field",
+            "Electric potential",
+            "Capacitor"
+          ]
+        },
+        {
+          "name": "Current Electricity",
+          "subtopics": [
+            "Ohm's law",
+            "Resistance",
+            "Resistivity",
+            "Internal resistance",
+            "Maximum power output"
+          ]
+        },
+        {
+          "name": "Electromagnetism",
+          "subtopics": [
+            "Magnetic field",
+            "Magnetic flux",
+            "Motion of charged particle in magnetic field"
+          ]
+        },
+        {
+          "name": "Electromagnetic Induction",
+          "subtopics": [
+            "Faraday's law",
+            "Lenz's law",
+            "Transformer"
+          ]
+        },
+        {
+          "name": "Alternating Current",
+          "subtopics": [
+            "Phase of alternating current",
+            "AC through resistor, capacitor and inductor",
+            "Electromagnetic waves"
+          ]
+        },
+        {
+          "name": "Electronics",
+          "subtopics": [
+            "Rectification",
+            "PN junction"
+          ]
+        },
+        {
+          "name": "Dawn of Modern Physics",
+          "subtopics": [
+            "Quantum theory",
+            "Photoelectric effect",
+            "Radiation"
+          ]
+        },
+        {
+          "name": "Atomic Spectra",
+          "subtopics": [
+            "Atomic spectra",
+            "Hydrogen spectrum"
+          ]
+        },
+        {
+          "name": "Nuclear Physics",
+          "subtopics": [
+            "Composition of atomic nuclei",
+            "Radioactive decay",
+            "Half-life",
+            "Uses of radiation"
+          ]
+        }
+      ]
+    }
+  ]
+}

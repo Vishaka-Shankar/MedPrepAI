@@ -93,10 +93,17 @@ def test_invalid_citation_numbers_are_removed() -> None:
     assert [c["n"] for c in result["citations"]] == [1, 2]
 
 
-def test_answer_without_citations_has_none() -> None:
+def test_model_saying_no_answer_is_out_of_scope() -> None:
     llm = MockLLMProvider(NO_ANSWER)
     result = answer_question("Why is the sky blue?", FakeRetrieve([hit(0.81)]), lambda: llm)
-    assert result == {"status": "ok", "answer": NO_ANSWER, "citations": []}
+    assert result == {"status": "out_of_scope", "answer": NO_ANSWER, "citations": []}
+
+
+def test_answer_with_no_valid_citation_is_not_shown() -> None:
+    # REQ-QA-4: an answer must cite at least one passage; [7] does not exist, so nothing backs this text
+    llm = MockLLMProvider("The sky is blue because of Rayleigh scattering [7].")
+    result = answer_question("Why is the sky blue?", FakeRetrieve([hit(0.86), hit(0.85)]), lambda: llm)
+    assert result == {"status": "out_of_scope", "answer": NO_ANSWER, "citations": []}
 
 
 def test_llm_timeout_gives_status_error_with_a_friendly_message() -> None:

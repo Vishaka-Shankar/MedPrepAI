@@ -5,6 +5,8 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
 import { ChatModule } from './chat/chat.module';
+import { DashboardModule } from './dashboard/dashboard.module';
+import { QuizModule } from './quiz/quiz.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { RolesGuard } from './auth/roles.guard';
 import { AccountModule } from './users/account.module';
@@ -44,6 +46,8 @@ import { ALL_MODELS } from './schemas';
     AuthModule,
     AccountModule,
     ChatModule,
+    QuizModule,
+    DashboardModule,
   ],
   controllers: [AppController],
   // Every route requires a valid JWT unless it is marked @Public(); then @Roles() is checked.

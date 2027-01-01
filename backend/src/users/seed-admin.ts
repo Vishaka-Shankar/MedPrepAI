@@ -50,3 +50,42 @@ export async function seedAdmin(userModel: Model<User>, input: AdminInput): Prom
   });
   return 'created';
 }
+
+export interface SyncReport {
+  created: string[]; // made from ADMIN_NAME / ADMIN_PASSWORD (only for ADMIN_EMAIL)
+  promoted: string[]; // existing accounts that are now admins (passwords unchanged)
+  alreadyAdmin: string[];
+  missing: string[]; // listed, but no account yet: sign up in the app, then run the seed again
+  demoted: string[]; // admins whose email is not on the list: now students
+}
+
+/**
+ * npm run db:seed-admin: makes the database match ADMIN_EMAILS (the project team, src/users/admin-emails.ts).
+ * - every listed email with an account becomes an admin (email marked verified, password unchanged);
+ * - `create` (ADMIN_NAME / ADMIN_EMAIL / ADMIN_PASSWORD) can create one listed account that doesn't exist yet;
+ * - every other admin becomes a student, so only the team keeps admin rights.
+ * Safe to run more than once.
+ */
+export async function syncAdmins(userModel: Model<User>, adminEmails: string[], create?: AdminInput): Promise<SyncReport> {
+  const report: SyncReport = { created: [], promoted: [], alreadyAdmin: [], missing: [], demoted: [] };
+  for (const email of adminEmails) {
+    const existing = await userModel.findOne({ email }).exec();
+    if (!existing && create?.email === email) {
+      await seedAdmin(userModel, create);
+      report.created.push(email);
+    } else if (!existing) {
+      report.missing.push(email);
+    } else if (existing.role === 'admin' && existing.emailVerified) {
+      report.alreadyAdmin.push(email);
+    } else {
+      await userModel.updateOne({ _id: existing._id }, { $set: { role: 'admin', emailVerified: true } }).exec();
+      report.promoted.push(email);
+    }
+  }
+  const others = await userModel.find({ role: 'admin', email: { $nin: adminEmails } }, { email: 1 }).exec();
+  if (others.length) {
+    await userModel.updateMany({ _id: { $in: others.map((u) => u._id) } }, { $set: { role: 'student' } }).exec();
+    report.demoted.push(...others.map((u) => u.email));
+  }
+  return report;
+}

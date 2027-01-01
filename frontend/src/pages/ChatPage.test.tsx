@@ -361,7 +361,7 @@ describe('Chat page', () => {
     });
 
     it("shows the backend's reason for a coded 503 (e.g. the AI key is missing)", async () => {
-      const sentence = 'The AI tutor's model is not installed on this computer yet. Please ask the administrator to set it up.';
+      const sentence = "The AI tutor's model is not installed on this computer yet. Please ask the administrator to set it up.";
       const notConfigured = httpError(503);
       (notConfigured.response as { data: unknown }).data = { statusCode: 503, code: 'AI_NOT_CONFIGURED', message: sentence };
       chat.history.mockResolvedValue([]);

@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { authApi } from './api/auth';
 import { chatApi } from './api/chat';
 import { tokenStorage } from './api/client';
+import { dashboardApi } from './api/dashboard';
+import { MOCK_DASHBOARD } from './mocks/dashboard';
 import { App } from './App';
 import { AuthProvider } from './auth/AuthContext';
 
@@ -14,6 +16,8 @@ vi.mock('./api/auth', () => ({
 }));
 // The chat page loads its history on open; these tests are about routing, so it is just empty
 vi.mock('./api/chat', () => ({ USE_MOCK: false, chatApi: { history: vi.fn(), ask: vi.fn() } }));
+// The dashboard loads GET /dashboard; here it gets the sample data
+vi.mock('./api/dashboard', () => ({ dashboardApi: { load: vi.fn() } }));
 const mocked = vi.mocked(authApi);
 
 const ayesha = { id: '1', name: 'Ayesha', email: 'ayesha@example.com', role: 'student' as const };
@@ -45,6 +49,7 @@ describe('routing and auth', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(chatApi.history).mockResolvedValue([]);
+    vi.mocked(dashboardApi.load).mockResolvedValue(MOCK_DASHBOARD);
   });
 
   it('sends a logged-out user from a protected page to /login', async () => {

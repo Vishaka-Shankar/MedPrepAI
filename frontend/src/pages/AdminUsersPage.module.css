@@ -24,8 +24,10 @@
   overflow: hidden;
 }
 
-/* The table scrolls sideways on phones instead of widening the page */
+/* The table scrolls sideways on phones instead of widening the page.
+   position: relative keeps its screen-reader-only text (position: absolute) inside this box. */
 .scroll {
+  position: relative;
   overflow-x: auto;
 }
 

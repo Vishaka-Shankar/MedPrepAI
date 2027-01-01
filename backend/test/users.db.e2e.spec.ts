@@ -18,13 +18,14 @@ import { NOT_ALLOWED } from '../src/auth/roles.guard';
 import { MailService } from '../src/mail/mail.service';
 import { User } from '../src/schemas/user.schema';
 import { EMAIL_IN_USE, WRONG_PASSWORD } from '../src/users/account.service';
-import { readAdminEnv, seedAdmin } from '../src/users/seed-admin';
+import { readAdminEnv, seedAdmin, syncAdmins } from '../src/users/seed-admin';
 
 jest.setTimeout(120_000); // the first run downloads a MongoDB binary
 
 const PASSWORD = 'Secret123';
 const NEW_PASSWORD = 'Brand9new';
 const ADMIN = { name: 'Site Admin', email: 'admin@example.com', password: 'Admin1234' };
+const TEAMMATE = 'teammate@example.com'; // the second team member in ADMIN_EMAILS
 
 describe('users CRUD, roles and password reset against a real MongoDB (e2e)', () => {
   let mongo: MongoMemoryServer;
@@ -39,6 +40,8 @@ describe('users CRUD, roles and password reset against a real MongoDB (e2e)', ()
     mongo = await MongoMemoryServer.create();
     process.env.MONGODB_URI = mongo.getUri('medprep_users_e2e'); // replaces the Atlas URI from ../.env
     process.env.LOGIN_2FA = 'false'; // these tests log in with the password only (two-step login is tested in auth.db.e2e)
+    // The project team: the only emails that may be admins (replaces ADMIN_EMAILS from ../.env)
+    process.env.ADMIN_EMAILS = `${ADMIN.email}, ${TEAMMATE}`;
     const { AppModule } = await import('../src/app.module');
 
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -349,16 +352,25 @@ describe('users CRUD, roles and password reset against a real MongoDB (e2e)', ()
       expect((await http().get('/users/not-an-id').set(auth(token))).status).toBe(404);
     });
 
-    it('PATCH /users/:id/role: promotion applies at once; only student/admin; not on yourself', async () => {
+    it('PATCH /users/:id/role: admin rights are never given or taken away here (ADMIN_LOCKED)', async () => {
       const adm = await admin();
       const me = await ayesha();
 
-      const promoted = await http().patch(`/users/${me.id}/role`).set(auth(adm.token)).send({ role: 'admin' });
-      expect(promoted.status).toBe(200);
-      expect(promoted.body.role).toBe('admin');
-      // Her existing token now reaches admin routes (the role is read from the database each request)
-      expect((await http().get('/users').set(auth(me.token))).status).toBe(200);
+      const promote = await http().patch(`/users/${me.id}/role`).set(auth(adm.token)).send({ role: 'admin' });
+      expect(promote.status).toBe(403);
+      expect(promote.body.code).toBe('ADMIN_LOCKED');
+      expect(promote.body.message).toContain('limited to the project team');
+      expect((await userModel.findById(me.id))?.role).toBe('student');
+      expect((await http().get('/users').set(auth(me.token))).status).toBe(403);
 
+      // The other team admin can't be demoted by the first one
+      const mate = await addUser('Team Mate', TEAMMATE, 'admin');
+      const demote = await http().patch(`/users/${mate}/role`).set(auth(adm.token)).send({ role: 'student' });
+      expect(demote.status).toBe(403);
+      expect(demote.body.code).toBe('ADMIN_LOCKED');
+      expect((await userModel.findById(mate))?.role).toBe('admin');
+
+      expect((await http().patch(`/users/${me.id}/role`).set(auth(adm.token)).send({ role: 'student' })).status).toBe(200);
       expect((await http().patch(`/users/${me.id}/role`).set(auth(adm.token)).send({ role: 'superuser' })).status).toBe(400);
       expect((await http().patch(`/users/${me.id}/role`).set(auth(adm.token)).send({ role: 'instructor' })).status).toBe(400);
       expect((await http().patch(`/users/${new Types.ObjectId().toString()}/role`).set(auth(adm.token)).send({ role: 'student' })).status).toBe(404);
@@ -367,6 +379,30 @@ describe('users CRUD, roles and password reset against a real MongoDB (e2e)', ()
       expect(self.status).toBe(403);
       expect(self.body.message).toBe('You cannot change your own role');
       expect((await userModel.findById(adm.id))?.role).toBe('admin');
+    });
+
+    it('an "admin" whose email is not in ADMIN_EMAILS gets no admin rights', async () => {
+      await addUser('Old Admin', 'old-admin@example.com', 'admin'); // e.g. left over from testing
+      const token = await loginToken('old-admin@example.com');
+      expect((await http().get('/users').set(auth(token))).status).toBe(403);
+      expect((await http().get('/users/me').set(auth(token))).status).toBe(200); // still a normal logged-in user
+    });
+
+    it('a team admin cannot move their account to an email outside ADMIN_EMAILS', async () => {
+      const adm = await admin();
+      const res = await http().post('/users/me/change-email').set(auth(adm.token)).send({ newEmail: 'private@example.com', password: ADMIN.password });
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('ADMIN_LOCKED');
+      expect(mail.outbox).toHaveLength(0);
+    });
+
+    it('one team admin cannot delete the other', async () => {
+      const adm = await admin();
+      const mate = await addUser('Team Mate', TEAMMATE, 'admin');
+      const res = await http().delete(`/users/${mate}`).set(auth(adm.token));
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('ADMIN_LOCKED');
+      expect(await count('users', { _id: new Types.ObjectId(mate) })).toBe(1);
     });
 
     it('DELETE /users/:id: deletes the user and their data; 404 if unknown; an admin cannot delete themselves', async () => {
@@ -468,6 +504,25 @@ describe('users CRUD, roles and password reset against a real MongoDB (e2e)', ()
   });
 
   describe('admin seed (npm run db:seed-admin)', () => {
+    it('syncAdmins: the listed accounts become admins, a missing one is reported, other admins become students', async () => {
+      const ayeshaId = await addUser('Ayesha Khan', 'ayesha@example.com');
+      await addUser('Old Admin', 'old-admin@example.com', 'admin');
+      await userModel.create({ name: 'Team Mate', email: TEAMMATE, passwordHash, role: 'student', emailVerified: false });
+
+      const report = await syncAdmins(userModel, [ADMIN.email, TEAMMATE, 'not-signed-up@example.com']);
+      expect(report).toEqual({ created: [], promoted: [TEAMMATE], alreadyAdmin: [], missing: [ADMIN.email, 'not-signed-up@example.com'], demoted: ['old-admin@example.com'] });
+      expect(await userModel.findOne({ email: TEAMMATE }).lean()).toMatchObject({ role: 'admin', emailVerified: true });
+      expect((await userModel.findOne({ email: 'old-admin@example.com' }))?.role).toBe('student');
+      expect((await userModel.findById(ayeshaId))?.role).toBe('student');
+
+      // ADMIN_NAME / ADMIN_EMAIL / ADMIN_PASSWORD create that one listed account; running again changes nothing
+      const second = await syncAdmins(userModel, [ADMIN.email, TEAMMATE], ADMIN);
+      expect(second).toMatchObject({ created: [ADMIN.email], alreadyAdmin: [TEAMMATE], demoted: [] });
+      expect(await syncAdmins(userModel, [ADMIN.email, TEAMMATE], ADMIN)).toEqual({
+        created: [], promoted: [], alreadyAdmin: [ADMIN.email, TEAMMATE], missing: [], demoted: [],
+      });
+    });
+
     it('creates a verified admin once; running again changes nothing', async () => {
       expect(await seedAdmin(userModel, ADMIN)).toBe('created');
       const doc = await userModel.findOne({ email: ADMIN.email }).select('+passwordHash');
